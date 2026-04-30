@@ -19,6 +19,8 @@
 
 #include <cstdint>
 
+#include "ppsspp_config.h"
+
 #ifdef _WIN32
 #include "CommonWindows.h"
 #elif defined(__APPLE__)
@@ -44,6 +46,10 @@ public:
 	// This only finds 1 GB in 32-bit
 	u8 *Find4GBBase();
 	bool NeedsProbing();
+#if defined(__APPLE__)
+	uintptr_t BackingStart() const { return (uintptr_t)vm_mem; }
+	size_t BackingSize() const { return vm_size; }
+#endif
 
 private:
 #ifdef _WIN32

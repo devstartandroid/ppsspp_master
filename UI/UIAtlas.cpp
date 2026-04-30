@@ -1,4 +1,5 @@
 #include <string>
+#include <vector>
 
 #include "Common/File/Path.h"
 #include "Common/File/FileUtil.h"
@@ -488,6 +489,42 @@ static bool GenerateUIAtlasImage(Atlas *atlas, float dpiScale, Image *dest, int 
 static Image g_cachedUIAtlasImage;
 static float g_cachedDpiScale = 0.0f;
 
+// Emutribe: se SVG/PNG do VFS falham ou CreateTexture ainda não está pronto, evitar nullptr
+// (UIContext/Compose quebram com atlas nulo; o load C++ do save state continua a ter resultCode 0).
+static void EmutribeBuildFallbackUIAtlas(Atlas *atlas, const ImageMeta *imageIDs, size_t imageCount, Image *dest) {
+	const int W = 32;
+	const int H = 32;
+	dest->resize(W, H);
+	dest->fill(0xFFFFFFFF);
+	std::vector<Data> results(imageCount);
+	for (size_t i = 0; i < imageCount; i++) {
+		auto &d = results[i];
+		d.id = (int)i;
+		d.w = 16;
+		d.h = 16;
+		d.sx = 0;
+		d.sy = 0;
+		d.ex = W;
+		d.ey = H;
+		d.ox = 0;
+		d.oy = 0;
+		d.voffset = 0;
+		d.wx = 0;
+		d.scale = 1.0f;
+		d.redToWhiteAlpha = false;
+		d.charNum = 0;
+	}
+	std::vector<AtlasImage> genAtlasImages;
+	genAtlasImages.reserve(imageCount);
+	for (size_t i = 0; i < imageCount; i++) {
+		genAtlasImages.push_back(ToAtlasImage((int)i, imageIDs[i].id, (float)W, (float)H, results));
+	}
+	atlas->Clear();
+	atlas->images = new AtlasImage[genAtlasImages.size()];
+	std::copy(genAtlasImages.begin(), genAtlasImages.end(), atlas->images);
+	atlas->num_images = (int)genAtlasImages.size();
+}
+
 // The caller must cache the Atlas.
 Draw::Texture *GenerateUIAtlas(Draw::DrawContext *draw, Atlas *atlas, float dpiScale, bool invalidate) {
 	if (g_cachedUIAtlasImage.IsEmpty() || dpiScale != g_cachedDpiScale || invalidate) {
@@ -496,8 +533,12 @@ Draw::Texture *GenerateUIAtlas(Draw::DrawContext *draw, Atlas *atlas, float dpiS
 
 		g_cachedUIAtlasImage.clear();
 		if (!GenerateUIAtlasImage(atlas, dpiScale, &g_cachedUIAtlasImage, draw->GetDeviceCaps().maxTextureSize, g_uiImageIDs, ARRAY_SIZE(g_uiImageIDs))) {
-			ERROR_LOG(Log::G3D, "Failed to generate UI atlas!");
-			return nullptr;
+			static bool s_fallbackOnce;
+			if (!s_fallbackOnce) {
+				WARN_LOG(Log::G3D, "Emutribe: full UI atlas build failed, using white fallback (check ui_images/ and VFS).");
+				s_fallbackOnce = true;
+			}
+			EmutribeBuildFallbackUIAtlas(atlas, g_uiImageIDs, ARRAY_SIZE(g_uiImageIDs), &g_cachedUIAtlasImage);
 		}
 	}
 
@@ -513,7 +554,27 @@ Draw::Texture *GenerateUIAtlas(Draw::DrawContext *draw, Atlas *atlas, float dpiS
 	desc.type = Draw::TextureType::LINEAR2D;
 	desc.initData.push_back((const u8 *)g_cachedUIAtlasImage.data());
 	desc.tag = "UIAtlas";
-	return draw->CreateTexture(desc);
+	Draw::Texture *tex = draw->CreateTexture(desc);
+	if (tex) {
+		return tex;
+	}
+	// Ainda cedo no pipeline Vulkan (ex.: reentrada pós load state) — 1x1 mínimo.
+	static bool s_1x1Once;
+	if (!s_1x1Once) {
+		WARN_LOG(Log::G3D, "Emutribe: UIAtlas CreateTexture failed, retrying 1x1 (GPU not ready for full atlas yet).");
+		s_1x1Once = true;
+	}
+	static uint32_t s_whitePixel = 0xFFFFFFFFU;
+	Draw::TextureDesc d2{};
+	d2.width = 1;
+	d2.height = 1;
+	d2.depth = 1;
+	d2.mipLevels = 1;
+	d2.format = Draw::DataFormat::R8G8B8A8_UNORM;
+	d2.type = Draw::TextureType::LINEAR2D;
+	d2.initData.push_back((const u8 *)&s_whitePixel);
+	d2.tag = "UIAtlas-fallback-1x1";
+	return draw->CreateTexture(d2);
 }
 
 static void LoadAtlasMetadata(Atlas &metadata, const char *filename) {

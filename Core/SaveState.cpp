@@ -50,6 +50,7 @@
 #include "Core/HLE/sceKernel.h"
 #include "Core/HLE/sceUtility.h"
 #include "Core/MemMap.h"
+#include "Core/MIPS/MIPS.h"
 #include "Core/MIPS/JitCommon/JitBlockCache.h"
 #include "Core/RetroAchievements.h"
 #include "HW/MemoryStick.h"
@@ -125,7 +126,55 @@ int g_screenshotFailures;
 
 	CChunkFileReader::Error LoadFromRam(std::vector<u8> &data, std::string *errorString) {
 		SaveStart state;
-		return CChunkFileReader::LoadPtr(&data[0], state, errorString);
+		CChunkFileReader::Error err = CChunkFileReader::LoadPtr(&data[0], state, errorString);
+		if (err != CChunkFileReader::ERROR_NONE) {
+			return err;
+		}
+		// Alinhar com SaveState::Process (disk) e rewind: limpar exceção para não ficar CORE_RUNTIME_ERROR
+		// / OSD residual após deserialização.
+		Core_ResetException();
+
+		// Estado salvo pode restaurar um PC em 0x03xxxxxxxx fora das janelas que IsValid4AlignedAddress aceita.
+		// Heurística estrita só para prefixo 0x03000000 → espelhar para RAM típica 0x08000000|off.
+		if (currentMIPS && !Memory::IsValid4AlignedAddress(currentMIPS->pc)) {
+			const u32 pcBefore = currentMIPS->pc;
+			if ((currentMIPS->pc & 0xFF000000U) == 0x03000000U) {
+				const u32 healed = (currentMIPS->pc & 0x00FFFFFFU) | 0x08000000U;
+				if (Memory::IsValid4AlignedAddress(healed)) {
+					WARN_LOG(Log::SaveState,
+							 "LoadFromRam: healed MIPS PC %08x -> %08x (was not a mapped emulation address)",
+							 pcBefore,
+							 healed);
+					currentMIPS->pc = healed;
+				}
+			}
+		}
+		// nextPC=0 sem delay-slot incomum para um snapshot válido; repor execução linear.
+		if (currentMIPS && currentMIPS->nextPC == 0 && !currentMIPS->inDelaySlot) {
+			WARN_LOG(Log::SaveState,
+					 "LoadFromRam: patched nextPC 0 -> %08x (inDelaySlot=0)",
+					 currentMIPS->pc + 4);
+			currentMIPS->nextPC = currentMIPS->pc + 4;
+		}
+
+		if (currentMIPS && !Memory::IsValid4AlignedAddress(currentMIPS->pc)) {
+			if (errorString) {
+				*errorString =
+					StringFromFormat("Restored MIPS PC invalid (not mapped): %08x", currentMIPS->pc);
+			}
+			ERROR_LOG(Log::SaveState, "LoadFromRam refused: MIPS PC remains invalid after heal: %08x",
+						  currentMIPS->pc);
+			return CChunkFileReader::ERROR_BROKEN_STATE;
+		}
+		if (currentMIPS && currentMIPS->nextPC != 0 &&
+			!Memory::IsValid4AlignedAddress(currentMIPS->nextPC)) {
+			WARN_LOG(Log::SaveState,
+					 "LoadFromRam: invalid nextPC %08x -> pc+4 fallback",
+					 currentMIPS->nextPC);
+			currentMIPS->nextPC = currentMIPS->pc + 4;
+		}
+
+		return CChunkFileReader::ERROR_NONE;
 	}
 
 	// TODO: Should this be configurable?

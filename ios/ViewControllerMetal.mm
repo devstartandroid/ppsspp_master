@@ -1,4 +1,3 @@
-#import "AppDelegate.h"
 #import "ViewControllerMetal.h"
 #import "iOSCoreAudio.h"
 
@@ -23,6 +22,31 @@
 #include "Core/System.h"
 
 #include "GPU/Vulkan/VulkanUtil.h"
+
+// Emutribe: sem depender do AppDelegate PPSSPP (-screen); Compose/SwiftUI usa outro delegate.
+#import <TargetConditionals.h>
+#if TARGET_OS_IOS
+#import <objc/runtime.h>
+#import <UIKit/UIKit.h>
+static UIScreen *PPSSPP_ResolvedActiveScreen(void) {
+	if (@available(iOS 13.0, *)) {
+		NSSet *scenes = [UIApplication sharedApplication].connectedScenes;
+		for (UIScene *scene in scenes) {
+			if ([scene isKindOfClass:[UIWindowScene class]] &&
+				scene.activationState == UISceneActivationStateForegroundActive) {
+				return ((UIWindowScene *)scene).screen;
+			}
+		}
+		for (UIScene *scene in scenes) {
+			if ([scene isKindOfClass:[UIWindowScene class]]) {
+				return ((UIWindowScene *)scene).screen;
+			}
+		}
+	}
+	return [UIScreen mainScreen];
+}
+#endif
+
 
 // ViewController lifecycle:
 // https://www.progressconcepts.com/blog/ios-appdelegate-viewcontroller-method-order/
@@ -337,7 +361,7 @@ void VulkanRenderLoop(IOSVulkanContext *graphicsContext, CAMetalLayer *metalLaye
 
 	INFO_LOG(Log::System, "Metal viewDidLoad");
 
-	UIScreen* screen = [(AppDelegate*)[UIApplication sharedApplication].delegate screen];
+	UIScreen *screen = PPSSPP_ResolvedActiveScreen();
 	self.view.frame = [screen bounds];
 	self.view.multipleTouchEnabled = YES;
 	// self.view.insetsLayoutMarginsFromSafeArea = NO;
@@ -404,6 +428,25 @@ void VulkanRenderLoop(IOSVulkanContext *graphicsContext, CAMetalLayer *metalLaye
 
 - (void)viewWillTransitionToSize:(CGSize)size
 		withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
+	// #region agent log
+	{
+		NSString *cn = NSStringFromClass(object_getClass(self));
+		NSLog(@"EmuTribeDbgROT hyp=H_MASTER_ENTRY class=%@ isExactMetalName=%d",
+		      cn, [cn isEqualToString:@"PPSSPPViewControllerMetal"]);
+	}
+	// #endregion
+	// Emutribe (Compose): KMPPSPMetalViewController gere Vulkan em KMPPSPMetalViewController.mm.
+	// Comparar o nome da classe (KMPPSPMetalViewController ≠ PPSSPPViewControllerMetal).
+	// libnative.a vem de build_ppsspp_ios.sh — sem rebuild, o binário fica com código antigo.
+	NSString *clsName = NSStringFromClass(object_getClass(self));
+	if (![clsName isEqualToString:@"PPSSPPViewControllerMetal"]) {
+		// #region agent log
+		NSLog(@"EmuTribeDbgROT hyp=H_SKIP_METAL_VC_PATH class=%@ (want PPSSPPViewControllerMetal only)", clsName);
+		// #endregion
+		[super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
+		return;
+	}
+
 	[super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
 
 	[self.view endEditing:YES]; // clears any input focus

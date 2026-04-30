@@ -1,6 +1,7 @@
 #include <mutex>
 
 #include "VulkanFrameData.h"
+#include "Common/Emutribe/EmutribePostFilter.h"
 #include "Common/Log.h"
 #include "Common/StringUtils.h"
 
@@ -137,6 +138,8 @@ VkResult FrameData::QueuePresent(VulkanContext *vulkan, FrameDataShared &shared)
 			presentGOOGLE.swapchainCount = 1;
 		}
 	}
+
+	EmutribeOnVulkanQueuePresent();
 
 	return vkQueuePresentKHR(vulkan->GetGraphicsQueue(), &present);
 }

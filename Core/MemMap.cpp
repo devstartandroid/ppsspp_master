@@ -40,6 +40,8 @@
 #include "Core/MIPS/MIPS.h"
 #include "Core/MIPS/JitCommon/JitCommon.h"
 #include "Common/Thread/ParallelLoop.h"
+#include "GPU/GPU.h"
+#include "GPU/GPUCommon.h"
 
 namespace Memory {
 
@@ -123,6 +125,29 @@ inline static bool CanIgnoreView(const MemoryView &view) {
 #endif
 }
 
+#if PPSSPP_PLATFORM(IOS)
+// A sonda tenta bases cujas janelas de destino não se sobrepõem ao backing (vm_mem).
+// Destinos: base + (view.VA & MEMVIEW32_MASK); o maior offset coberto por MEMVIEW32_MASK
+// (0x3FFFFFFF) implica tamanho 0x40000000 bytes a começar em base.
+static bool Memory_IOS_BaseRangeOverlapsArena(uintptr_t baseCandidate, uintptr_t arenaLo, uintptr_t arenaHi) {
+	if (arenaHi <= arenaLo) {
+		return false;
+	}
+	const uintptr_t kMaxDestSpan = 0x40000000ULL;  // MEMVIEW32_MASK + 1
+	const uintptr_t destLo = baseCandidate;
+	const uint64_t destHi = (uint64_t)baseCandidate + (uint64_t)kMaxDestSpan;
+	// Compara em 64 bit para evitar wrap em bases altas
+	return (uint64_t)destLo < (uint64_t)arenaHi && (uint64_t)arenaLo < destHi;
+}
+
+#if PPSSPP_ARCH(64BIT)
+static inline uintptr_t Memory_IOS_AlignProbeBase(uintptr_t v, uintptr_t stride) {
+	const uintptr_t s = stride ? stride : 1;
+	return ((v + s - 1) / s) * s;
+}
+#endif
+#endif
+
 static bool SkipView(MemMapSetupFlags flags, u32 viewFlags) {
 #if PPSSPP_PLATFORM(IOS) && PPSSPP_ARCH(64BIT)
 	// We use a limited memory map on iOS with masking, we don't need to allocate the kernel space views.
@@ -188,9 +213,9 @@ static bool Memory_TryBase(MemMapSetupFlags flags) {
 bail:
 	// Argh! ERROR! Free what we grabbed so far so we can try again.
 	for (int j = 0; j <= i; j++) {
-		if (views[i].size == 0)
+		if (views[j].size == 0)
 			continue;
-		if (SkipView(flags, views[i].flags))
+		if (SkipView(flags, views[j].flags))
 			continue;
 		if (views[j].out_ptr && *views[j].out_ptr) {
 			if (!CanIgnoreView(views[j])) {
@@ -235,26 +260,76 @@ bool MemoryMap_Setup(MemMapSetupFlags flags) {
 		uintptr_t max_base_addr = 0x7FFF0000 - 0x10000000;
 		uintptr_t min_base_addr = 0x01000000;
 		uintptr_t stride = 0x400000;
-#elif PPSSPP_ARCH(ARM64) && PPSSPP_PLATFORM(IOS)
-		// iOS
-		uintptr_t max_base_addr = 0x1FFFF0000ULL - 0x80000000ULL;
-		uintptr_t min_base_addr = 0x100000000ULL;
+#elif PPSSPP_PLATFORM(IOS) && PPSSPP_ARCH(64BIT)
+		// 4 GiB+8 MiB (0x100800000) era o mínimo antigo; em iOS recente (A17+ / iOS 18+)
+		// vm_remap devolve KERN_INVALID_ADDRESS (1) para muitas bases na faixa [4 GiB, ~4.3 GiB).
+		// Bases comprovadas com vm_allocate(ANYWHERE) e em testes: ~0x12–0x1A GiB (ex. 0x153…).
+		// Sondar a partir de 4.5 GiB (0x120000000), abaixo do limite 12 GiB (0x300000000) exclusivo.
+		// 0x100000000 (4 GiB) continua a ser evitado — não cair nesse ponto exacto.
+		const uintptr_t arenaLo = g_arena.BackingStart();
+		const uintptr_t arenaHi = arenaLo + g_arena.BackingSize();
+		uintptr_t min_base_addr = 0x120000000ULL;  // 4.5 GiB
+		uintptr_t max_base_addr = 0x300000000ULL;
 		uintptr_t stride = 0x800000;
+		INFO_LOG(Log::MemMap, "iOS: sonda [%p, %p) stride=%llx arena=[%p, %p)",
+			(void *)min_base_addr, (void *)max_base_addr, (unsigned long long)stride,
+			(void *)arenaLo, (void *)arenaHi);
 #else
-		uintptr_t max_base_addr = 0;
+		// Plataforma não suportada nesta sonda — as variáveis têm de existir para que o compilador
+		// possa processar o loop abaixo; o return false garante que o loop nunca é executado aqui.
 		uintptr_t min_base_addr = 0;
+		uintptr_t max_base_addr = 0;
 		uintptr_t stride = 0;
 		ERROR_LOG(Log::MemMap, "MemoryMap_Setup: Hit a wrong path, should not be needed on this platform.");
 		return false;
 #endif
 		for (uintptr_t base_addr = min_base_addr; base_addr < max_base_addr; base_addr += stride) {
 			base_attempts++;
+#if PPSSPP_PLATFORM(IOS) && PPSSPP_ARCH(64BIT)
+			// 4 GiB exacto: históricamente mau alvo no iOS; o stride não o atinge com min 0x120…
+			if (base_addr == 0x100000000ULL) {
+				continue;
+			}
+			if (Memory_IOS_BaseRangeOverlapsArena(base_addr, arenaLo, arenaHi)) {
+				continue;
+			}
+#endif
 			base = (u8 *)base_addr;
 			if (Memory_TryBase(flags)) {
 				INFO_LOG(Log::MemMap, "Found valid memory base at %p after %i tries.", base, base_attempts);
 				return true;
 			}
 		}
+#if PPSSPP_PLATFORM(IOS) && PPSSPP_ARCH(64BIT)
+		// Após novo vm_allocate (Arena), o backing pode ficar alta; todas as bases em [0x120,0x300) podem
+		// ser rejeitadas por sobreposição com [arenaLo,arenaHi) ou vm_remap. Bases ≥ arenaHi garantem que
+		// a janela de destino PSP [b,b+4G) começa só depois do bloco físico vm_mem — habitual em Memory::Reinit
+		// quando load state altera g_MemorySize (fat vs slim).
+		INFO_LOG(Log::MemMap, "iOS: fase-2 sonda (base >= arena fim): arena [%p,%p)", (void *)arenaLo,
+			 (void *)arenaHi);
+		{
+			const uintptr_t phase2Stride = stride;
+			const uintptr_t phase2Ceil = 0x600000000ULL;
+			uintptr_t b2start = Memory_IOS_AlignProbeBase(arenaHi, phase2Stride);
+			if (b2start < arenaHi) {
+				b2start += phase2Stride;
+			}
+			for (; b2start < phase2Ceil && b2start != 0; b2start += phase2Stride) {
+				base_attempts++;
+				if (b2start == 0x100000000ULL)
+					continue;
+				if (Memory_IOS_BaseRangeOverlapsArena(b2start, arenaLo, arenaHi))
+					continue;
+				base = (u8 *)b2start;
+				if (Memory_TryBase(flags)) {
+					INFO_LOG(Log::MemMap, "Found valid memory base at %p after %i tries (iOS fase 2).", base,
+							 base_attempts);
+					return true;
+				}
+			}
+		}
+#endif
+		base = nullptr;
 		ERROR_LOG(Log::MemMap, "MemoryMap_Setup: Failed finding a memory base.");
 		return false;
 	}
@@ -301,6 +376,7 @@ void MemoryMap_Shutdown() {
 #if PPSSPP_PLATFORM(UWP)
 	VirtualFree(base, 0, MEM_RELEASE);
 #endif
+	base = nullptr;
 }
 
 bool Init(MemMapSetupFlags flags) {
@@ -317,6 +393,7 @@ bool Init(MemMapSetupFlags flags) {
 	}
 
 	if (!MemoryMap_Setup(flags)) {
+		base = nullptr;
 		return false;
 	}
 
@@ -331,8 +408,23 @@ void Reinit() {
 	_assert_msg_(PSP_GetBootState() == BootState::Complete, "Cannot reinit during startup/shutdown");
 	Core_NotifyLifecycle(CoreLifecycle::MEMORY_REINITING);
 	MemMapSetupFlags flags = g_setupFlags;
+	u8 *oldBase = base;
 	Shutdown();
-	Init(flags);
+	bool ok = Init(flags);
+	if (!ok) {
+		ERROR_LOG(Log::MemMap, "Memory::Reinit: Init() failed; memory map invalid. Avoid loading save data.");
+	} else {
+		// O mapa de memória do processo (base do arena / vistas vm_remap) mudou. Blocos JIT podem
+		// embutir endereços ou assumir a arena antiga; limpar evita executar código inválido após load.
+		INFO_LOG(Log::MemMap, "Memory::Reinit: clearing JIT cache after memory map rebuild");
+		mipsr4k.ClearJitCache();
+		// GPU (Vulkan): FBOs/texture cache podem referenciar a arena antiga; repor antes do resto
+		// do load state reidratar o GPU no PointerWrap. Sem isto, o próximo draw pode crashar (ex. iOS).
+		if (gpu) {
+			INFO_LOG(Log::MemMap, "Memory::Reinit: GPU::Reinitialize() after host base change");
+			gpu->Reinitialize();
+		}
+	}
 	Core_NotifyLifecycle(CoreLifecycle::MEMORY_REINITED);
 }
 
