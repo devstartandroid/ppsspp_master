@@ -98,6 +98,7 @@ public class SizeManager implements SurfaceHolder.Callback {
 
 	@Override
 	public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+		Log.w("AGENT_DBG_PSP", "SURFACE_CHANGED: " + width + "x" + height + " format=" + format);
 		Log.v(TAG, "surfaceChanged: isCreating:" + holder.isCreating() + " holder: " + holder);
 		if (holder.isCreating() && desiredSize.x > 0 && desiredSize.y > 0) {
 			// We have called setFixedSize which will trigger another surfaceChanged after the initial
@@ -109,9 +110,8 @@ public class SizeManager implements SurfaceHolder.Callback {
 		}
 
 		Log.i(TAG, "Surface changed. Resolution: " + width + "x" + height + " Format: " + format);
-		// Update display measurements first so setDisplayParameters updates display_xres and display_yres.
-		// This prevents backbufferResize from using stale DPI and calculating a wrong scale factor during orientation changes.
-		updateDisplayMeasurements();
+		// Force the correct dimensions immediately instead of relying on view.getWidth() which might be stale.
+		updateDisplayMeasurements(width, height);
 		
 		// The window size might have changed (immersive mode, native fullscreen on some devices)
 		NativeApp.backbufferResize(width, height, format);
@@ -145,6 +145,10 @@ public class SizeManager implements SurfaceHolder.Callback {
 	}
 
 	public void updateDisplayMeasurements() {
+		updateDisplayMeasurements(-1, -1);
+	}
+
+	public void updateDisplayMeasurements(int forceWidth, int forceHeight) {
 		displayUpdatePending = false;
 
 		Display display = activity.getWindowManager().getDefaultDisplay();
@@ -158,7 +162,10 @@ public class SizeManager implements SurfaceHolder.Callback {
 		}
 
 		// Later on, we have the exact pixel size so let's just use it.
-		if (surfaceView != null) {
+		if (forceWidth > 0 && forceHeight > 0) {
+			metrics.widthPixels = forceWidth;
+			metrics.heightPixels = forceHeight;
+		} else if (surfaceView != null) {
 			metrics.widthPixels = surfaceView.getWidth();
 			metrics.heightPixels = surfaceView.getHeight();
 		}

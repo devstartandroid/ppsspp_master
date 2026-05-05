@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <android/log.h>
 #include <set>
 #include <cstdint>
 #include "Common/GPU/thin3d.h"
@@ -684,6 +685,16 @@ void PresentationCommon::RunPostshaderPasses(const DisplayLayoutConfig &config, 
 	int pixelWidth = pixelWidth_;
 	int pixelHeight = pixelHeight_;
 
+#ifdef __ANDROID__
+	extern bool Emutribe_IsAndroidComposeEmbeddedShell();
+	if (Emutribe_IsAndroidComposeEmbeddedShell()) {
+		pixelWidth = (int)g_display.pixel_xres;
+		pixelHeight = (int)g_display.pixel_yres;
+		pixelWidth_ = pixelWidth;
+		pixelHeight_ = pixelHeight;
+	}
+#endif
+
 	// These are the output coordinates.
 	FRect frame = GetScreenFrame(config.bIgnoreScreenInsets, (float)pixelWidth, (float)pixelHeight);
 	// Note: In cardboard mode, we halve the width here to compensate
@@ -692,7 +703,16 @@ void PresentationCommon::RunPostshaderPasses(const DisplayLayoutConfig &config, 
 		frame.w /= 2.0;
 		pixelWidth /= 2;
 	}
+
+#ifdef __ANDROID__
+	extern bool Emutribe_IsAndroidComposeEmbeddedShell();
+	if (Emutribe_IsAndroidComposeEmbeddedShell()) {
+		uvRotation = 0; 
+	}
+#endif
+
 	CalculateDisplayOutputRect(config, &rc_, 480.0f, 272.0f, frame, uvRotation);
+	__android_log_print(ANDROID_LOG_WARN, "AGENT_DBG_PSP", "C++ Layout: screen=%fx%f outRect=%fx%f at %fx%f uvRot=%d", frame.w, frame.h, rc_.w, rc_.h, rc_.x, rc_.y, (int)uvRotation);
 
 	if (!srcTexture_ && !srcFramebuffer_) {
 		// Presenting blank, no need to run post shaders. But we did compute the output rect.

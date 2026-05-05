@@ -1084,7 +1084,19 @@ extern "C" jboolean Java_org_ppsspp_ppsspp_NativeRenderer_displayInit(JNIEnv * e
 	return true;
 }
 
+#include <android/log.h>
+
 extern "C" void JNICALL Java_org_ppsspp_ppsspp_NativeApp_backbufferResize(JNIEnv *, jclass, jint pixel_xres, jint pixel_yres, jint format) {
+	__android_log_print(ANDROID_LOG_WARN, "AGENT_DBG_PSP", "C++ backbufferResize: %d x %d (format=%d)", pixel_xres, pixel_yres, format);
+
+#ifdef __ANDROID__
+	if (Emutribe_IsAndroidComposeEmbeddedShell()) {
+		g_display.rotation = DisplayRotation::ROTATE_0;
+		PSP_CoreParameter().pixelWidth = pixel_xres;
+		PSP_CoreParameter().pixelHeight = pixel_yres;
+	}
+#endif
+
 	INFO_LOG(Log::System, "NativeApp.backbufferResize(%d x %d)", pixel_xres, pixel_yres);
 
 	int old_w = g_display.pixel_xres;
@@ -1106,12 +1118,12 @@ extern "C" void JNICALL Java_org_ppsspp_ppsspp_NativeApp_backbufferResize(JNIEnv
 
 	bool new_size = g_display.Recalculate(pixel_xres, pixel_yres, dpi_x, dpi_y, UIScaleFactorToMultiplier(g_Config.iUIScaleFactor));
 
-	INFO_LOG(Log::G3D, "RecalcDPI: display_xres=%d display_yres=%d pixel_xres=%d pixel_yres=%d", display_xres, display_yres, g_display.pixel_xres, g_display.pixel_yres);
-	INFO_LOG(Log::G3D, "RecalcDPI: g_dpi=%d scaled_dpi_x=%f scaled_dpi_y=%f display_scale_x=%f display_scale_y=%f g_dpi_scale_x=%f g_dpi_scale_y=%f dp_xres=%d dp_yres=%d",
-		display_dpi, dpi_x, dpi_y, display_scale_x, display_scale_y, g_display.dpi_scale_x, g_display.dpi_scale_y, g_display.dp_xres, g_display.dp_yres);
+	INFO_LOG(Log::G3D, "Emutribe: backbufferResize recalc: px=%dx%d scale=%fx%f dp=%dx%d rotation=%d hz=%f", 
+		g_display.pixel_xres, g_display.pixel_yres, g_display.dpi_scale_x, g_display.dpi_scale_y, g_display.dp_xres, g_display.dp_yres, (int)g_display.rotation, g_display.display_hz);
 
-	if (new_size) {
-		INFO_LOG(Log::G3D, "Size change detected (previously %d,%d) - calling NativeResized()", old_w, old_h);
+	bool forceResize = Emutribe_IsAndroidComposeEmbeddedShell();
+	if (new_size || forceResize) {
+		INFO_LOG(Log::G3D, "Emutribe: size change or force (new_size=%d) - calling NativeResized()", (int)new_size);
 		NativeResized();
 	} else {
 		INFO_LOG(Log::G3D, "NativeApp::backbufferResize: Size didn't change.");
@@ -1451,8 +1463,8 @@ static void EmutribeAfterSaveStateCallback(SaveState::Status status, std::string
 
 // Emutribe Compose shell: menu commands mirroring iOS PSPStandaloneBridge capabilities (save/load slots, pause core, settings).
 static void HandleEmutribeUiCommand(const std::string &cmd) {
-	if (cmd == "gpu_layout_refresh") {
-		INFO_LOG(Log::System, "Emutribe: gpu_layout_refresh → NativeResized()");
+	if (cmd == "gpu_layout_refresh" || cmd == "rotate") {
+		INFO_LOG(Log::System, "Emutribe: %s → NativeResized()", cmd.c_str());
 		NativeResized();
 		return;
 	}
@@ -1612,8 +1624,11 @@ extern "C" void JNICALL Java_org_ppsspp_ppsspp_NativeApp_sendMessageFromJava(JNI
 		g_Config.iAutoLoadSaveState = 0;
 		// Android upstream usa landscape bloqueado por defeito; em modo Emutribe o utilizador deve poder rodar livremente.
 		g_Config.iScreenRotation = ROTATION_AUTO;
+		INFO_LOG(Log::System, "Emutribe: emutribeEmbedded enabled, rotation set to AUTO");
+		PostLoadConfig();
 	} else if (msg == "emutribeUi") {
 		std::string cmd = prm;
+		INFO_LOG(Log::System, "Emutribe: emutribeUi command received: %s", cmd.c_str());
 		System_RunOnMainThread([cmd]() {
 			HandleEmutribeUiCommand(cmd);
 		});

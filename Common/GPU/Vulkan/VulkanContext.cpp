@@ -1,6 +1,7 @@
 #define __STDC_LIMIT_MACROS
 
 #include <cstdlib>
+#include <android/log.h>
 #include <cstdint>
 #include <cstring>
 #include <iostream>
@@ -1489,7 +1490,17 @@ bool VulkanContext::InitSwapchain(VkPresentModeKHR desiredPresentMode) {
 	// Hack: Don't allow 270 degrees pretransform (inverse landscape), it creates bizarre issues on some devices (see #15773).
 	allowedRotations &= ~VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR;
 
-	if (surfCapabilities_.currentTransform & (VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR | VK_SURFACE_TRANSFORM_INHERIT_BIT_KHR)) {
+	bool forceIdentity = false;
+#ifdef __ANDROID__
+	extern bool Emutribe_IsAndroidComposeEmbeddedShell();
+	if (Emutribe_IsAndroidComposeEmbeddedShell()) {
+		forceIdentity = true;
+	}
+#endif
+
+	__android_log_print(ANDROID_LOG_WARN, "AGENT_DBG_PSP", "C++ Vulkan InitSwapchain: curTransform=%d forceIdentity=%d", (int)surfCapabilities_.currentTransform, (int)forceIdentity);
+
+	if (forceIdentity || (surfCapabilities_.currentTransform & (VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR | VK_SURFACE_TRANSFORM_INHERIT_BIT_KHR))) {
 		preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
 	} else if (surfCapabilities_.currentTransform & allowedRotations) {
 		// Normal, sensible rotations. Let's handle it.
