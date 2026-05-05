@@ -109,9 +109,12 @@ public class SizeManager implements SurfaceHolder.Callback {
 		}
 
 		Log.i(TAG, "Surface changed. Resolution: " + width + "x" + height + " Format: " + format);
+		// Update display measurements first so setDisplayParameters updates display_xres and display_yres.
+		// This prevents backbufferResize from using stale DPI and calculating a wrong scale factor during orientation changes.
+		updateDisplayMeasurements();
+		
 		// The window size might have changed (immersive mode, native fullscreen on some devices)
 		NativeApp.backbufferResize(width, height, format);
-		updateDisplayMeasurements();
 
 		if (!paused) {
 			activity.notifySurface(holder.getSurface());
