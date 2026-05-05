@@ -172,6 +172,12 @@ static int backbuffer_format;	// Android PixelFormat enum
 static int desiredBackbufferSizeX;
 static int desiredBackbufferSizeY;
 
+bool g_EmutribeUseCustomViewport = false;
+float g_EmutribeCustomViewportLeft = 0.0f;
+float g_EmutribeCustomViewportTop = 0.0f;
+float g_EmutribeCustomViewportWidth = 0.0f;
+float g_EmutribeCustomViewportHeight = 0.0f;
+
 // Cache the class loader so we can use it from native threads. Required for TextAndroid.
 extern JavaVM *gJvm;
 
@@ -1463,6 +1469,23 @@ static void EmutribeAfterSaveStateCallback(SaveState::Status status, std::string
 
 // Emutribe Compose shell: menu commands mirroring iOS PSPStandaloneBridge capabilities (save/load slots, pause core, settings).
 static void HandleEmutribeUiCommand(const std::string &cmd) {
+	if (startsWith(cmd, "viewport:")) {
+		int left, top, right, bottom;
+		if (4 == sscanf(cmd.c_str() + strlen("viewport:"), "%d:%d:%d:%d", &left, &top, &right, &bottom)) {
+			g_EmutribeUseCustomViewport = true;
+			g_EmutribeCustomViewportLeft = (float)left;
+			g_EmutribeCustomViewportTop = (float)top;
+			g_EmutribeCustomViewportWidth = (float)(right - left);
+			g_EmutribeCustomViewportHeight = (float)(bottom - top);
+			NativeResized();
+		}
+		return;
+	}
+	if (cmd == "viewport_clear") {
+		g_EmutribeUseCustomViewport = false;
+		NativeResized();
+		return;
+	}
 	if (cmd == "gpu_layout_refresh" || cmd == "rotate") {
 		INFO_LOG(Log::System, "Emutribe: %s → NativeResized()", cmd.c_str());
 		NativeResized();
@@ -1625,6 +1648,7 @@ extern "C" void JNICALL Java_org_ppsspp_ppsspp_NativeApp_sendMessageFromJava(JNI
 		g_Config.iScreenRotation = ROTATION_AUTO;
 		g_Config.displayLayoutLandscape.bIgnoreScreenInsets = false;
 		g_Config.displayLayoutPortrait.bIgnoreScreenInsets = false;
+		g_EmutribeUseCustomViewport = false;
 		INFO_LOG(Log::System, "Emutribe: emutribeEmbedded enabled, rotation set to AUTO");
 		PostLoadConfig();
 	} else if (msg == "emutribeUi") {

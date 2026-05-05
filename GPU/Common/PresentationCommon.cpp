@@ -56,6 +56,22 @@ void SetOverrideScreenFrame(const Bounds *bounds) {
 }
 
 FRect GetScreenFrame(bool ignoreScreenInsets, float pixelWidth, float pixelHeight) {
+#ifdef __ANDROID__
+	extern bool g_EmutribeUseCustomViewport;
+	extern float g_EmutribeCustomViewportLeft;
+	extern float g_EmutribeCustomViewportTop;
+	extern float g_EmutribeCustomViewportWidth;
+	extern float g_EmutribeCustomViewportHeight;
+	if (g_EmutribeUseCustomViewport) {
+		return FRect{
+			g_EmutribeCustomViewportLeft,
+			g_EmutribeCustomViewportTop,
+			g_EmutribeCustomViewportWidth,
+			g_EmutribeCustomViewportHeight,
+		};
+	}
+#endif
+
 	FRect rc = FRect{
 		0.0f,
 		0.0f,
@@ -106,7 +122,8 @@ void CalculateDisplayOutputRect(const DisplayLayoutConfig &config, FRect *rc, fl
 
 #ifdef __ANDROID__
 	extern bool Emutribe_IsAndroidComposeEmbeddedShell();
-	if (Emutribe_IsAndroidComposeEmbeddedShell() && frame.h > frame.w) {
+	extern bool g_EmutribeUseCustomViewport;
+	if (Emutribe_IsAndroidComposeEmbeddedShell() && !g_EmutribeUseCustomViewport && frame.h > frame.w) {
 		offsetY = 0.25f;
 	}
 #endif
@@ -114,7 +131,8 @@ void CalculateDisplayOutputRect(const DisplayLayoutConfig &config, FRect *rc, fl
 	float scale = config.fDisplayScale;
 #ifdef __ANDROID__
 	extern bool Emutribe_IsAndroidComposeEmbeddedShell();
-	if (Emutribe_IsAndroidComposeEmbeddedShell() && frame.w > frame.h) {
+	extern bool g_EmutribeUseCustomViewport;
+	if (Emutribe_IsAndroidComposeEmbeddedShell() && !g_EmutribeUseCustomViewport && frame.w > frame.h) {
 		scale = 0.95f;
 	}
 #endif
