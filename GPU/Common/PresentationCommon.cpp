@@ -112,6 +112,12 @@ void CalculateDisplayOutputRect(const DisplayLayoutConfig &config, FRect *rc, fl
 #endif
 
 	float scale = config.fDisplayScale;
+#ifdef __ANDROID__
+	extern bool Emutribe_IsAndroidComposeEmbeddedShell();
+	if (Emutribe_IsAndroidComposeEmbeddedShell() && frame.w > frame.h) {
+		scale = 0.95f;
+	}
+#endif
 	float aspectRatioAdjust = config.fDisplayAspectRatio;
 
 	float origRatio = !rotated ? origW / origH : origH / origW;
