@@ -1473,16 +1473,15 @@ static void HandleEmutribeUiCommand(const std::string &cmd) {
 		g_Config.displayLayoutLandscape.bDisplayStretch = stretch != 0;
 		g_Config.displayLayoutPortrait.bDisplayStretch = stretch != 0;
 
-		// Emutribe: force centered layout and ignore system insets.
-		// Our Compose layer handles the notch/cutout; the native surface should just use the full area.
+		// Emutribe: force centered layout and respect system safe insets.
 		g_Config.displayLayoutLandscape.fDisplayOffsetX = 0.5f;
 		g_Config.displayLayoutPortrait.fDisplayOffsetX = 0.5f;
 		g_Config.displayLayoutLandscape.fDisplayOffsetY = 0.5f;
 		g_Config.displayLayoutPortrait.fDisplayOffsetY = 0.5f;
 		g_Config.displayLayoutLandscape.fDisplayScale = 1.0f;
 		g_Config.displayLayoutPortrait.fDisplayScale = 1.0f;
-		g_Config.displayLayoutLandscape.bIgnoreScreenInsets = true;
-		g_Config.displayLayoutPortrait.bIgnoreScreenInsets = true;
+		g_Config.displayLayoutLandscape.bIgnoreScreenInsets = false;
+		g_Config.displayLayoutPortrait.bIgnoreScreenInsets = false;
 
 		PostLoadConfig();
 		NativeResized();
@@ -1624,6 +1623,8 @@ extern "C" void JNICALL Java_org_ppsspp_ppsspp_NativeApp_sendMessageFromJava(JNI
 		g_Config.iAutoLoadSaveState = 0;
 		// Android upstream usa landscape bloqueado por defeito; em modo Emutribe o utilizador deve poder rodar livremente.
 		g_Config.iScreenRotation = ROTATION_AUTO;
+		g_Config.displayLayoutLandscape.bIgnoreScreenInsets = false;
+		g_Config.displayLayoutPortrait.bIgnoreScreenInsets = false;
 		INFO_LOG(Log::System, "Emutribe: emutribeEmbedded enabled, rotation set to AUTO");
 		PostLoadConfig();
 	} else if (msg == "emutribeUi") {
