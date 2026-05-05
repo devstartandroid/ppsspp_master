@@ -104,6 +104,13 @@ void CalculateDisplayOutputRect(const DisplayLayoutConfig &config, FRect *rc, fl
 	float offsetX = config.fDisplayOffsetX;
 	float offsetY = config.fDisplayOffsetY;
 
+#ifdef __ANDROID__
+	extern bool Emutribe_IsAndroidComposeEmbeddedShell();
+	if (Emutribe_IsAndroidComposeEmbeddedShell() && frame.h > frame.w) {
+		offsetY = 0.25f;
+	}
+#endif
+
 	float scale = config.fDisplayScale;
 	float aspectRatioAdjust = config.fDisplayAspectRatio;
 
