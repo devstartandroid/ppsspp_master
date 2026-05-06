@@ -921,6 +921,8 @@ int g_screenshotFailures;
 				if (result == CChunkFileReader::ERROR_NONE) {
 					callbackMessage = slot_prefix + std::string(sc->T("Saved State"));
 					callbackResult = Status::SUCCESS;
+					Path shot = op.filename.WithReplacedExtension(".jpg");
+					ScheduleSaveScreenshot(shot);
 #ifndef MOBILE_DEVICE
 					if (g_Config.bSaveLoadResetsAVdumping) {
 						if (g_Config.bDumpFrames) {
