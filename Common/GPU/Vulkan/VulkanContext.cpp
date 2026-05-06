@@ -1,7 +1,9 @@
 #define __STDC_LIMIT_MACROS
 
 #include <cstdlib>
+#ifdef __ANDROID__
 #include <android/log.h>
+#endif
 #include <cstdint>
 #include <cstring>
 #include <iostream>
@@ -1497,8 +1499,6 @@ bool VulkanContext::InitSwapchain(VkPresentModeKHR desiredPresentMode) {
 		forceIdentity = true;
 	}
 #endif
-
-	__android_log_print(ANDROID_LOG_WARN, "AGENT_DBG_PSP", "C++ Vulkan InitSwapchain: curTransform=%d forceIdentity=%d", (int)surfCapabilities_.currentTransform, (int)forceIdentity);
 
 	if (forceIdentity || (surfCapabilities_.currentTransform & (VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR | VK_SURFACE_TRANSFORM_INHERIT_BIT_KHR))) {
 		preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;

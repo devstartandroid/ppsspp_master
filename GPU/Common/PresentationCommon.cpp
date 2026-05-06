@@ -17,7 +17,9 @@
 
 #include <algorithm>
 #include <cmath>
+#ifdef __ANDROID__
 #include <android/log.h>
+#endif
 #include <set>
 #include <cstdint>
 #include "Common/GPU/thin3d.h"
@@ -743,7 +745,6 @@ void PresentationCommon::RunPostshaderPasses(const DisplayLayoutConfig &config, 
 #endif
 
 	CalculateDisplayOutputRect(config, &rc_, 480.0f, 272.0f, frame, uvRotation);
-	__android_log_print(ANDROID_LOG_WARN, "AGENT_DBG_PSP", "C++ Layout: screen=%fx%f outRect=%fx%f at %fx%f uvRot=%d", frame.w, frame.h, rc_.w, rc_.h, rc_.x, rc_.y, (int)uvRotation);
 
 	if (!srcTexture_ && !srcFramebuffer_) {
 		// Presenting blank, no need to run post shaders. But we did compute the output rect.

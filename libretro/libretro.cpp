@@ -1230,6 +1230,7 @@ void retro_init(void)
 
    g_Config.Load("", "");
    g_Config.iInternalResolution = 0;
+   g_Config.iNotificationPos = 9; // ScreenEdgePosition::VALUE_COUNT to disable native PPSSPP green toast/notification
 
    // Log levels must be set after g_Config.Load
    g_logManager.SetAllLogLevels(LogLevel::LINFO);
