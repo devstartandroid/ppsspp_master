@@ -45,6 +45,7 @@ using namespace std::placeholders;
 #include "Common/Math/curves.h"
 #include "Common/StringUtils.h"
 #include "Common/TimeUtil.h"
+#include "Common/Emutribe/EmutribeEmbeddedAndroid.h"
 
 #ifndef MOBILE_DEVICE
 #include "Core/AVIDump.h"
@@ -345,10 +346,14 @@ void EmuScreen::ProcessGameBoot(const Path &filename) {
 	_dbg_assert_(loadingViewVisible_);
 	_dbg_assert_(loadingViewColor_);
 
-	if (loadingViewColor_)
-		loadingViewColor_->Divert(0xFFFFFFFF, 0.75f);
-	if (loadingViewVisible_)
-		loadingViewVisible_->Divert(UI::V_VISIBLE, 0.75f);
+	// Emutribe Android (Compose sobre SurfaceView): não mostrar o ecrã de loading oficial PPSSPP —
+	// o utilizador vê o jogo à medida que o arranque progride (paridade com iOS standalone).
+	if (!Emutribe_IsAndroidComposeEmbeddedShell()) {
+		if (loadingViewColor_)
+			loadingViewColor_->Divert(0xFFFFFFFF, 0.75f);
+		if (loadingViewVisible_)
+			loadingViewVisible_->Divert(UI::V_VISIBLE, 0.75f);
+	}
 
 	screenManager()->getDrawContext()->ResetStats();
 
@@ -561,7 +566,7 @@ void EmuScreen::sendMessage(UIMessage message, const char *value) {
 	// External commands, like from the Windows UI.
 	// This happens on the main thread.
 	if (message == UIMessage::REQUEST_GAME_PAUSE && screenManager()->topScreen() == this) {
-		screenManager()->push(new GamePauseScreen(gamePath_, bootPending_));
+		// On Emutribe, we completely disable the native PPSSPP pause screen!
 	} else if (message == UIMessage::REQUEST_GAME_STOP) {
 		// We will push MainScreen in update().
 		if (bootPending_) {
@@ -629,14 +634,20 @@ void EmuScreen::sendMessage(UIMessage message, const char *value) {
 		// In case we need to position touch controls differently.
 		RecreateViews();
 	} else if (message == UIMessage::SHOW_CONTROL_MAPPING && screenManager()->topScreen() == this) {
-		UpdateUIState(UISTATE_PAUSEMENU);
-		screenManager()->push(new ControlMappingScreen(gamePath_));
+		if (!Emutribe_IsAndroidComposeEmbeddedShell()) {
+			UpdateUIState(UISTATE_PAUSEMENU);
+			screenManager()->push(new ControlMappingScreen(gamePath_));
+		}
 	} else if (message == UIMessage::SHOW_DISPLAY_LAYOUT_EDITOR && screenManager()->topScreen() == this) {
-		UpdateUIState(UISTATE_PAUSEMENU);
-		screenManager()->push(new DisplayLayoutScreen(gamePath_));
+		if (!Emutribe_IsAndroidComposeEmbeddedShell()) {
+			UpdateUIState(UISTATE_PAUSEMENU);
+			screenManager()->push(new DisplayLayoutScreen(gamePath_));
+		}
 	} else if (message == UIMessage::SHOW_SETTINGS && screenManager()->topScreen() == this) {
-		UpdateUIState(UISTATE_PAUSEMENU);
-		screenManager()->push(new GameSettingsScreen(gamePath_));
+		if (!Emutribe_IsAndroidComposeEmbeddedShell()) {
+			UpdateUIState(UISTATE_PAUSEMENU);
+			screenManager()->push(new GameSettingsScreen(gamePath_));
+		}
 	} else if (message == UIMessage::REQUEST_GPU_DUMP_NEXT_FRAME) {
 		if (gpu)
 			gpu->DumpNextFrame();
@@ -675,7 +686,8 @@ void EmuScreen::sendMessage(UIMessage message, const char *value) {
 			}
 		}
 	} else if (message == UIMessage::APP_RESUMED && screenManager()->topScreen() == this) {
-		if (System_GetPropertyInt(SYSPROP_DEVICE_TYPE) == DEVICE_TYPE_TV) {
+		if (!Emutribe_IsAndroidComposeEmbeddedShell() &&
+			System_GetPropertyInt(SYSPROP_DEVICE_TYPE) == DEVICE_TYPE_TV) {
 			if (!KeyMap::IsKeyMapped(DEVICE_ID_PAD_0, VIRTKEY_PAUSE) || !KeyMap::IsKeyMapped(DEVICE_ID_PAD_1, VIRTKEY_PAUSE)) {
 				// If it's a TV (so no built-in back button), and there's no back button mapped to a pad,
 				// use this as the fallback way to get into the menu.
@@ -825,7 +837,13 @@ void EmuScreen::ProcessVKey(VirtKey virtKey) {
 	case VIRTKEY_PAUSE:
 		// Note: We don't check NetworkWarnUserIfOnlineAndCantSpeed, because we can keep
 		// running in the background of the menu.
-		pauseTrigger_ = true;
+#ifdef __APPLE__
+		// On iOS standalone (Emutribe), never trigger the native PPSSPP pause menu!
+#else
+		if (!Emutribe_IsAndroidComposeEmbeddedShell()) {
+			pauseTrigger_ = true;
+		}
+#endif
 		break;
 
 	case VIRTKEY_SCREENSHOT:
@@ -1373,6 +1391,10 @@ void EmuScreen::CreateViews() {
 	});
 	// Will become visible along with the loadingView.
 	loadingBG->SetVisibility(V_INVISIBLE);
+	if (Emutribe_IsAndroidComposeEmbeddedShell()) {
+		loadingBG->SetVisibility(V_GONE);
+		loadingSpinner->SetVisibility(V_GONE);
+	}
 }
 
 void EmuScreen::deviceLost() {
@@ -1486,7 +1508,7 @@ void EmuScreen::update() {
 
 	if (pauseTrigger_) {
 		pauseTrigger_ = false;
-		screenManager()->push(new GamePauseScreen(gamePath_, bootPending_));
+		// On Emutribe (both iOS and Android), we completely disable the native PPSSPP pause screen!
 	}
 
 	if (!PSP_IsInited())
