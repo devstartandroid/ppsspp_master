@@ -123,6 +123,8 @@ if(UNIX)
   add_library(unix_based_hardware_detection OBJECT
     ${PROJECT_SOURCE_DIR}/../../cpu_features/include/internal/hwcaps.h
     ${PROJECT_SOURCE_DIR}/../../cpu_features/src/hwcaps.c
+    ${PROJECT_SOURCE_DIR}/../../cpu_features/src/hwcaps_linux_or_android.c
+    ${PROJECT_SOURCE_DIR}/../../cpu_features/src/hwcaps_freebsd_or_openbsd.c
   )
   setup_include_and_definitions(unix_based_hardware_detection)
   check_include_file(dlfcn.h HAVE_DLFCN_H)
