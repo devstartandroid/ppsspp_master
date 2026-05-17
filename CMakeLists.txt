@@ -691,6 +691,8 @@ add_library(Common STATIC
 	Common/Data/Encoding/Compression.h
 	Common/Emutribe/EmutribePostFilter.cpp
 	Common/Emutribe/EmutribePostFilter.h
+	Common/Emutribe/EmutribeEmbeddedAndroid.cpp
+	Common/Emutribe/EmutribeEmbeddedAndroid.h
 	Common/Data/Encoding/Shiftjis.h
 	Common/Data/Encoding/Utf8.cpp
 	Common/Data/Encoding/Utf8.h

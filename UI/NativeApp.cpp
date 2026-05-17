@@ -1270,6 +1270,18 @@ bool NativeIsAtTopLevel() {
 	}
 }
 
+std::string NativeQueryTopScreenTag() {
+	if (!g_screenManager) {
+		return "";
+	}
+	Screen *top = g_screenManager->topScreen();
+	if (!top) {
+		return "";
+	}
+	const char *t = top->tag();
+	return t ? std::string(t) : "";
+}
+
 void NativeTouch(const TouchInput &touch) {
 	if (!g_screenManager) {
 		return;
