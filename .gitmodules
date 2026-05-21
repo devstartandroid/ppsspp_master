@@ -38,6 +38,7 @@
 [submodule "cpu_features"]
 	path = ext/cpu_features
 	url = https://github.com/google/cpu_features.git
+	ignore = all
 [submodule "ext/rcheevos"]
 	path = ext/rcheevos
 	url = https://github.com/RetroAchievements/rcheevos.git
@@ -56,6 +57,7 @@
 [submodule "ios/MoltenVK"]
 	path = ios/MoltenVK
 	url = https://github.com/hrydgard/ppsspp-moltenvk.git
+	ignore = all
 [submodule "ext/lua"]
 	path = ext/lua
 	url = https://github.com/hrydgard/ppsspp-lua.git
