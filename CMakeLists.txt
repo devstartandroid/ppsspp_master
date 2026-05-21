@@ -689,6 +689,10 @@ add_library(Common STATIC
 	Common/Data/Encoding/Base64.h
 	Common/Data/Encoding/Compression.cpp
 	Common/Data/Encoding/Compression.h
+	Common/Emutribe/EmutribePostFilter.cpp
+	Common/Emutribe/EmutribePostFilter.h
+	Common/Emutribe/EmutribeEmbeddedAndroid.cpp
+	Common/Emutribe/EmutribeEmbeddedAndroid.h
 	Common/Data/Encoding/Shiftjis.h
 	Common/Data/Encoding/Utf8.cpp
 	Common/Data/Encoding/Utf8.h
@@ -1734,6 +1738,13 @@ if(ANDROID OR (LINUX AND ARM_DEVICE) OR (LINUX AND RISCV64) OR (LINUX AND LOONGA
 endif()
 
 target_link_libraries(native ${LIBZIP_LIBRARY} ${LIB7ZIP_LIBRARY} ${PNG_LIBRARIES} ${BASISU_LIBRARIES} ${ZLIB_LIBRARY} pugixml vma gason udis86 ${RT_LIB} ${nativeExtraLibs} ${ATOMIC_LIB} Common)
+
+# Emutribe (PSP iOS Level 3): compile ObjC++ bridge into [native] for Kotlin/Native linking
+if (IOS AND NOT LIBRETRO)
+	if (EXISTS "${CMAKE_SOURCE_DIR}/../emulator-core-native/cmake/EmutribePspBridge.cmake")
+		include("${CMAKE_SOURCE_DIR}/../emulator-core-native/cmake/EmutribePspBridge.cmake")
+	endif()
+endif()
 
 if(TARGET Ext::GLEW)
 	target_link_libraries(native Ext::GLEW)
@@ -3201,7 +3212,7 @@ if(IOS AND NOT LIBRETRO)
 			XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
 			XCODE_ATTRIBUTE_CLANG_ENABLE_OBJC_ARC YES
 			XCODE_ATTRIBUTE_ENABLE_BITCODE NO
-			XCODE_ATTRIBUTE_DEVELOPMENT_TEAM ${DEVELOPMENT_TEAM_ID}
+			XCODE_ATTRIBUTE_DEVELOPMENT_TEAM "${DEVELOPMENT_TEAM_ID}"
 			XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY "Apple Development"
 			XCODE_ATTRIBUTE_CODE_SIGN_STYLE "Automatic"
 			XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS YES

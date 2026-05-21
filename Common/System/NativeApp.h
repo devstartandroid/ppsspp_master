@@ -76,6 +76,9 @@ void NativeShutdown();
 
 void PostLoadConfig();
 
+// Screen stack tag from PPSSPP UI (e.g. "Emu", "GameSettings"); empty if unavailable.
+std::string NativeQueryTopScreenTag();
+
 // Returns false on failure. Shouldn't really happen, though.
 bool NativeSaveSecret(std::string_view nameOfSecret, std::string_view data);
 inline bool NativeClearSecret(std::string_view nameOfSecret) {

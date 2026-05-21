@@ -4,14 +4,17 @@ set(GIT_VERSION_UPDATE "1")
 
 find_package(Git)
 if(GIT_FOUND AND EXISTS "${SOURCE_DIR}/.git/")
+	set(GIT_DESCRIBE "")
 	execute_process(COMMAND ${GIT_EXECUTABLE} describe --always
 		WORKING_DIRECTORY ${SOURCE_DIR}
 		RESULT_VARIABLE exit_code
-		OUTPUT_VARIABLE GIT_VERSION)
-	if(NOT ${exit_code} EQUAL 0)
+		OUTPUT_VARIABLE GIT_DESCRIBE
+		OUTPUT_STRIP_TRAILING_WHITESPACE)
+	if(${exit_code} EQUAL 0 AND NOT "${GIT_DESCRIBE}" STREQUAL "")
+		set(GIT_VERSION "${GIT_DESCRIBE}")
+	else()
 		message(WARNING "git describe failed, unable to include version.")
 	endif()
-	string(STRIP ${GIT_VERSION} GIT_VERSION)
 else()
 	message(WARNING "git not found, unable to include version.")
 endif()

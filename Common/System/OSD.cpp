@@ -53,6 +53,7 @@ void OnScreenDisplay::ClickEntry(size_t index, double now) {
 }
 
 void OnScreenDisplay::Show(OSDType type, std::string_view text, std::string_view text2, std::string_view icon, float duration_s, const char *id) {
+	return; // Disable native PPSSPP OSD toasts/notifications entirely to keep only EmuTribe ones
 	if (text.empty() && type != OSDType::STATUS_ICON) {
 		// The user hacked the translation files to get rid of the message. Let's reward the dedication
 		// by skipping it entirely.

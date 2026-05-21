@@ -109,9 +109,11 @@ public class SizeManager implements SurfaceHolder.Callback {
 		}
 
 		Log.i(TAG, "Surface changed. Resolution: " + width + "x" + height + " Format: " + format);
+		// Force the correct dimensions immediately instead of relying on view.getWidth() which might be stale.
+		updateDisplayMeasurements(width, height);
+		
 		// The window size might have changed (immersive mode, native fullscreen on some devices)
 		NativeApp.backbufferResize(width, height, format);
-		updateDisplayMeasurements();
 
 		if (!paused) {
 			activity.notifySurface(holder.getSurface());
@@ -142,6 +144,10 @@ public class SizeManager implements SurfaceHolder.Callback {
 	}
 
 	public void updateDisplayMeasurements() {
+		updateDisplayMeasurements(-1, -1);
+	}
+
+	public void updateDisplayMeasurements(int forceWidth, int forceHeight) {
 		displayUpdatePending = false;
 
 		Display display = activity.getWindowManager().getDefaultDisplay();
@@ -155,7 +161,10 @@ public class SizeManager implements SurfaceHolder.Callback {
 		}
 
 		// Later on, we have the exact pixel size so let's just use it.
-		if (surfaceView != null) {
+		if (forceWidth > 0 && forceHeight > 0) {
+			metrics.widthPixels = forceWidth;
+			metrics.heightPixels = forceHeight;
+		} else if (surfaceView != null) {
 			metrics.widthPixels = surfaceView.getWidth();
 			metrics.heightPixels = surfaceView.getHeight();
 		}

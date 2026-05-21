@@ -154,6 +154,9 @@
 #elif defined(__APPLE__)
 #include <mach-o/dyld.h>
 #endif
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 
 #include "Core/Util/DarwinFileSystemServices.h"
 
@@ -248,6 +251,19 @@ void PostLoadConfig() {
 }
 
 static void CheckFailedGPUBackends() {
+	// iOS: limpar **antes** de #ifdef _DEBUG (senão builds Debug nunca passavam aqui e a lista
+	// envenenada + NextValidBackend mantinham os E Failed graphics backends). Usar TARGET_OS_IPHONE
+	// (SDK real) e não só PPSSPP_PLATFORM(IOS) do ppsspp_config.
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+	NOTICE_LOG(Log::Loader, "iOS: not applying persisted failed-GPU-backend list (TARGET_OS_IPHONE, embedded)");
+	g_Config.sFailedGPUBackends.clear();
+	{
+		const Path failedFile = GetFailedBackendsDir() / "FailedGraphicsBackends.txt";
+		File::Delete(failedFile);
+	}
+	return;
+#endif
+
 #ifdef _DEBUG
 	// If you're in debug mode, you probably don't want a fallback. If you're in release mode, use IGNORE below.
 	NOTICE_LOG(Log::Loader, "Not checking for failed graphics backends in debug mode");
@@ -788,6 +804,9 @@ bool NativeInitGraphics(GraphicsContext *graphicsContext) {
 
 	if (!CreateGlobalPipelines()) {
 		ERROR_LOG(Log::G3D, "Failed to create global pipelines");
+		// Sem UIContext / pipelines, NativeFrame iria desreferenciar nullptr (p.ex. getUIContext()).
+		Core_SetGraphicsContext(nullptr);
+		g_draw = nullptr;
 		return false;
 	}
 
@@ -971,6 +990,11 @@ static void SendMouseDeltaAxis();
 
 void NativeFrame(GraphicsContext *graphicsContext) {
 	PROFILE_END_FRAME();
+
+	if (!graphicsContext) {
+		ERROR_LOG(Log::G3D, "NativeFrame: graphicsContext is null");
+		return;
+	}
 
 	if (System_GetPropertyInt(SYSPROP_DEVICE_TYPE) == DEVICE_TYPE_DESKTOP) {
 		if (g_windowHidden && g_Config.bPauseWhenMinimized) {
@@ -1244,6 +1268,17 @@ bool NativeIsAtTopLevel() {
 		ERROR_LOG(Log::System, "No current screen");
 		return false;
 	}
+}
+
+std::string NativeQueryTopScreenTag() {
+	if (!g_screenManager) {
+		return "";
+	}
+	Screen *currentScreen = g_screenManager->topScreen();
+	if (!currentScreen) {
+		return "";
+	}
+	return currentScreen->tag();
 }
 
 void NativeTouch(const TouchInput &touch) {

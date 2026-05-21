@@ -11,6 +11,7 @@
 
 #import <GLKit/GLKit.h>
 #import <QuartzCore/QuartzCore.h>
+#import <objc/runtime.h>
 
 #include <cassert>
 #include "Common/Net/Resolve.h"
@@ -374,15 +375,20 @@ void GLRenderLoop(IOSGLESContext *graphicsContext) {
 // Can't consolidate this yet.
 - (void)viewWillTransitionToSize:(CGSize)size
 		withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
+	// Emutribe: só restart GL no VC GLES “puro”; compose usa KMPVulkan / outros caminhos.
+	NSString *clsName = NSStringFromClass(object_getClass(self));
+	if (![clsName isEqualToString:@"PPSSPPViewControllerGL"]) {
+		[super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
+		return;
+	}
 	[super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
 
 	[self.view endEditing:YES]; // clears any input focus
 
 	[coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context) {
-		NSLog(@"Rotating to size: %@", NSStringFromCGSize(size));
+		NSLog(@"Rotating to size GL: %@", NSStringFromCGSize(size));
 	} completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
-		NSLog(@"Rotation finished");
-		// Reinitialize graphics context to match new size
+		NSLog(@"Rotation finished GL");
 		[self requestExitGLRenderLoop];
 		[self updateResolutionWithView:self.view];
 		[self runGLRenderLoop];

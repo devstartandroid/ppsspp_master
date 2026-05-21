@@ -292,11 +292,13 @@ void __DisplayDoState(PointerWrap &p) {
 		Do(p, nextFlipCycles);
 	}
 
-	gpu->DoState(p);
+	if (gpu) {
+		gpu->DoState(p);
 
-	if (p.mode == p.MODE_READ) {
-		gpu->ReapplyGfxState();
-		gpu->SetDisplayFramebuffer(framebuf.topaddr, framebuf.stride, framebuf.fmt);
+		if (p.mode == p.MODE_READ) {
+			gpu->ReapplyGfxState();
+			gpu->SetDisplayFramebuffer(framebuf.topaddr, framebuf.stride, framebuf.fmt);
+		}
 	}
 }
 

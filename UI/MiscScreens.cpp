@@ -59,6 +59,7 @@
 #include "UI/MiscScreens.h"
 #include "UI/MemStickScreen.h"
 #include "UI/MiscViews.h"
+#include "Common/Emutribe/EmutribeEmbeddedAndroid.h"
 
 void HandleCommonMessages(UIMessage message, const char *value, ScreenManager *manager, const Screen *activeScreen) {
 	bool isActiveScreen = manager->topScreen() == activeScreen;
@@ -72,14 +73,20 @@ void HandleCommonMessages(UIMessage message, const char *value, ScreenManager *m
 		}
 		currentMIPS->UpdateCore((CPUCore)g_Config.iCpuCore);
 	} else if (message == UIMessage::SHOW_CONTROL_MAPPING && isActiveScreen && std::string(activeScreen->tag()) != "ControlMapping") {
-		UpdateUIState(UISTATE_MENU);
-		manager->push(new ControlMappingScreen(Path()));
+		if (!Emutribe_IsAndroidComposeEmbeddedShell()) {
+			UpdateUIState(UISTATE_MENU);
+			manager->push(new ControlMappingScreen(Path()));
+		}
 	} else if (message == UIMessage::SHOW_DISPLAY_LAYOUT_EDITOR && isActiveScreen && std::string(activeScreen->tag()) != "DisplayLayout") {
-		UpdateUIState(UISTATE_MENU);
-		manager->push(new DisplayLayoutScreen(Path()));
+		if (!Emutribe_IsAndroidComposeEmbeddedShell()) {
+			UpdateUIState(UISTATE_MENU);
+			manager->push(new DisplayLayoutScreen(Path()));
+		}
 	} else if (message == UIMessage::SHOW_SETTINGS && isActiveScreen && std::string(activeScreen->tag()) != "GameSettings") {
-		UpdateUIState(UISTATE_MENU);
-		manager->push(new GameSettingsScreen(Path()));
+		if (!Emutribe_IsAndroidComposeEmbeddedShell()) {
+			UpdateUIState(UISTATE_MENU);
+			manager->push(new GameSettingsScreen(Path()));
+		}
 	} else if (message == UIMessage::SHOW_LANGUAGE_SCREEN && isActiveScreen) {
 		auto sy = GetI18NCategory(I18NCat::SYSTEM);
 		auto langScreen = new NewLanguageScreen(sy->T("Language"));
@@ -135,7 +142,9 @@ void BackgroundScreen::sendMessage(UIMessage message, const char *value) {
 
 void UIBaseDialogScreen::sendMessage(UIMessage message, const char *value) {
 	if (message == UIMessage::SHOW_SETTINGS && screenManager()->topScreen() == this) {
-		screenManager()->push(new GameSettingsScreen(gamePath_));
+		if (!Emutribe_IsAndroidComposeEmbeddedShell()) {
+			screenManager()->push(new GameSettingsScreen(gamePath_));
+		}
 	} else {
 		HandleCommonMessages(message, value, screenManager(), this);
 	}
