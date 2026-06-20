@@ -12,6 +12,11 @@
 #include "Common/GPU/Vulkan/VulkanContext.h"
 #include "Common/GPU/Vulkan/VulkanDebug.h"
 #include "Common/StringUtils.h"
+#include "Common/Emutribe/EmutribeEmbeddedAndroid.h"
+
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
 
 #ifdef USE_CRT_DBG
 #undef new
@@ -1484,6 +1489,9 @@ bool VulkanContext::InitSwapchain(VkPresentModeKHR desiredPresentMode) {
 	std::string currentTransform = surface_transforms_to_string(surfCapabilities_.currentTransform);
 	g_display.rotation = DisplayRotation::ROTATE_0;
 	g_display.rot_matrix.setIdentity();
+	const bool emutribeEmbedded = Emutribe_IsAndroidComposeEmbeddedShell();
+	const uint32_t extentBeforeTransformWidth = swapChainExtent_.width;
+	const uint32_t extentBeforeTransformHeight = swapChainExtent_.height;
 
 	uint32_t allowedRotations = VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR | VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR | VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR;
 	// Hack: Don't allow 270 degrees pretransform (inverse landscape), it creates bizarre issues on some devices (see #15773).
@@ -1517,6 +1525,25 @@ bool VulkanContext::InitSwapchain(VkPresentModeKHR desiredPresentMode) {
 		// Let the OS rotate the image (potentially slower on many Android devices)
 		preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
 	}
+#ifdef __ANDROID__
+	if (emutribeEmbedded) {
+		std::string preTransformStr = surface_transforms_to_string(preTransform);
+		__android_log_print(
+			ANDROID_LOG_WARN,
+			"AGENT_DBG_PSP",
+			"{\"hypothesisId\":\"H12\",\"location\":\"VulkanContext.CreateSwapchain\",\"message\":\"native_vulkan_transform\",\"data\":{\"action\":\"pretransform_current\",\"supported\":\"%s\",\"current\":\"%s\",\"chosen\":\"%s\",\"extentBeforeW\":%u,\"extentBeforeH\":%u,\"extentAfterW\":%u,\"extentAfterH\":%u,\"displayWidth\":%d,\"displayHeight\":%d,\"displayRotation\":%d}}",
+			supportedTransforms.c_str(),
+			currentTransform.c_str(),
+			preTransformStr.c_str(),
+			extentBeforeTransformWidth,
+			extentBeforeTransformHeight,
+			swapChainExtent_.width,
+			swapChainExtent_.height,
+			g_display.pixel_xres,
+			g_display.pixel_yres,
+			(int)g_display.rotation);
+	}
+#endif
 
 	// Only log transforms if relevant.
 	if (surfCapabilities_.supportedTransforms != VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) {

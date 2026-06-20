@@ -112,6 +112,7 @@ struct JNIEnv {};
 #include "Common/CPUDetect.h"
 #include "Common/Emutribe/EmutribePostFilter.h"
 #include "Common/Emutribe/EmutribeEmbeddedAndroid.h"
+#include "GPU/Common/PresentationCommon.h"
 #include "UI/GameInfoCache.h"
 
 #include "app-android.h"
@@ -1093,18 +1094,25 @@ extern "C" jboolean Java_org_ppsspp_ppsspp_NativeRenderer_displayInit(JNIEnv * e
 #include <android/log.h>
 
 extern "C" void JNICALL Java_org_ppsspp_ppsspp_NativeApp_backbufferResize(JNIEnv *, jclass, jint pixel_xres, jint pixel_yres, jint format) {
-#ifdef __ANDROID__
-	if (Emutribe_IsAndroidComposeEmbeddedShell()) {
-		g_display.rotation = DisplayRotation::ROTATE_0;
+	const bool emutribeEmbedded = Emutribe_IsAndroidComposeEmbeddedShell();
+	if (emutribeEmbedded) {
 		PSP_CoreParameter().pixelWidth = pixel_xres;
 		PSP_CoreParameter().pixelHeight = pixel_yres;
 	}
-#endif
 
 	INFO_LOG(Log::System, "NativeApp.backbufferResize(%d x %d)", pixel_xres, pixel_yres);
 
 	int old_w = g_display.pixel_xres;
 	int old_h = g_display.pixel_yres;
+	if (emutribeEmbedded && old_w > 0 && old_h > 0) {
+		const bool oldLandscape = old_w >= old_h;
+		const bool newLandscape = pixel_xres >= pixel_yres;
+		if (oldLandscape != newLandscape) {
+			INFO_LOG(Log::System, "Emutribe: clearing viewport override before orientation resize %dx%d -> %dx%d", old_w, old_h, pixel_xres, pixel_yres);
+			Emutribe_ClearAndroidComposeViewportOverride();
+			SetOverrideScreenFrame(nullptr);
+		}
+	}
 
 	// pixel_*res is the backbuffer resolution.
 	backbuffer_format = format;
@@ -1122,10 +1130,32 @@ extern "C" void JNICALL Java_org_ppsspp_ppsspp_NativeApp_backbufferResize(JNIEnv
 
 	bool new_size = g_display.Recalculate(pixel_xres, pixel_yres, dpi_x, dpi_y, UIScaleFactorToMultiplier(g_Config.iUIScaleFactor));
 
+	if (emutribeEmbedded) {
+		__android_log_print(
+			ANDROID_LOG_WARN,
+			"AGENT_DBG_PSP",
+			"{\"hypothesisId\":\"H11\",\"location\":\"NativeApp.backbufferResize\",\"message\":\"native_backbuffer_resize\",\"data\":{\"oldWidth\":%d,\"oldHeight\":%d,\"width\":%d,\"height\":%d,\"displayWidth\":%d,\"displayHeight\":%d,\"displayXres\":%d,\"displayYres\":%d,\"displayDpi\":%d,\"dpiScaleX\":%.4f,\"dpiScaleY\":%.4f,\"rotation\":%d,\"deviceOrientation\":%d,\"newSize\":%d,\"format\":%d}}",
+			old_w,
+			old_h,
+			pixel_xres,
+			pixel_yres,
+			g_display.pixel_xres,
+			g_display.pixel_yres,
+			display_xres,
+			display_yres,
+			display_dpi,
+			g_display.dpi_scale_x,
+			g_display.dpi_scale_y,
+			(int)g_display.rotation,
+			(int)g_display.GetDeviceOrientation(),
+			(int)new_size,
+			(int)format);
+	}
+
 	INFO_LOG(Log::G3D, "Emutribe: backbufferResize recalc: px=%dx%d scale=%fx%f dp=%dx%d rotation=%d hz=%f", 
 		g_display.pixel_xres, g_display.pixel_yres, g_display.dpi_scale_x, g_display.dpi_scale_y, g_display.dp_xres, g_display.dp_yres, (int)g_display.rotation, g_display.display_hz);
 
-	bool forceResize = Emutribe_IsAndroidComposeEmbeddedShell();
+	bool forceResize = emutribeEmbedded;
 	if (new_size || forceResize) {
 		INFO_LOG(Log::G3D, "Emutribe: size change or force (new_size=%d) - calling NativeResized()", (int)new_size);
 		NativeResized();
@@ -1458,6 +1488,14 @@ extern "C" void JNICALL Java_org_ppsspp_ppsspp_NativeApp_accelerometer(JNIEnv *,
 	NativeAccelerometer(x, y, z);
 }
 
+static std::mutex emutribeStateTransferLock;
+static std::string emutribeStateTransferCommand;
+
+static void EmutribeSetStateTransferCommand(const char *command) {
+	std::lock_guard<std::mutex> guard(emutribeStateTransferLock);
+	emutribeStateTransferCommand = command;
+}
+
 static void EmutribeAfterSaveStateCallback(SaveState::Status status, std::string_view message) {
 	// Suppress the official PPSSPP native OSD toast to let our custom Emutribe toast show up instead
 	/*
@@ -1466,6 +1504,15 @@ static void EmutribeAfterSaveStateCallback(SaveState::Status status, std::string
 			message, status == SaveState::Status::SUCCESS ? 2.0 : 5.0);
 	}
 	*/
+	std::string command;
+	{
+		std::lock_guard<std::mutex> guard(emutribeStateTransferLock);
+		command = emutribeStateTransferCommand;
+		emutribeStateTransferCommand.clear();
+	}
+	if (!command.empty()) {
+		PushCommand(command + (status == SaveState::Status::SUCCESS ? "_complete" : "_failed"), std::string(message));
+	}
 }
 
 // Emutribe Compose shell: menu commands mirroring iOS PSPStandaloneBridge capabilities (save/load slots, pause core, settings).
@@ -1473,17 +1520,53 @@ static void HandleEmutribeUiCommand(const std::string &cmd) {
 	if (startsWith(cmd, "viewport:")) {
 		int left, top, right, bottom;
 		if (4 == sscanf(cmd.c_str() + strlen("viewport:"), "%d:%d:%d:%d", &left, &top, &right, &bottom)) {
-			g_EmutribeUseCustomViewport = true;
-			g_EmutribeCustomViewportLeft = (float)left;
-			g_EmutribeCustomViewportTop = (float)top;
-			g_EmutribeCustomViewportWidth = (float)(right - left);
-			g_EmutribeCustomViewportHeight = (float)(bottom - top);
-			NativeResized();
+			const int w = right - left;
+			const int h = bottom - top;
+			if (w >= 32 && h >= 32) {
+				g_EmutribeUseCustomViewport = true;
+				g_EmutribeCustomViewportLeft = (float)left;
+				g_EmutribeCustomViewportTop = (float)top;
+				g_EmutribeCustomViewportWidth = (float)w;
+				g_EmutribeCustomViewportHeight = (float)h;
+				Emutribe_SetAndroidComposeViewportOverride((float)left, (float)top, (float)w, (float)h);
+				__android_log_print(
+					ANDROID_LOG_WARN,
+					"AGENT_DBG_PSP",
+					"{\"hypothesisId\":\"H11\",\"location\":\"app-android.HandleEmutribeUiCommand\",\"message\":\"native_viewport_command\",\"data\":{\"left\":%d,\"top\":%d,\"right\":%d,\"bottom\":%d,\"width\":%d,\"height\":%d,\"pixelWidth\":%d,\"pixelHeight\":%d,\"displayRotation\":%d,\"deviceOrientation\":%d,\"landscapeInternalRotation\":%d,\"portraitInternalRotation\":%d}}",
+					left,
+					top,
+					right,
+					bottom,
+					w,
+					h,
+					g_display.pixel_xres,
+					g_display.pixel_yres,
+					(int)g_display.rotation,
+					(int)g_display.GetDeviceOrientation(),
+					g_Config.displayLayoutLandscape.iInternalScreenRotation,
+					g_Config.displayLayoutPortrait.iInternalScreenRotation);
+				Bounds bounds;
+				if (Emutribe_GetAndroidComposeViewportOverride(&bounds)) {
+					SetOverrideScreenFrame(&bounds);
+				}
+				INFO_LOG(Log::System, "Emutribe: viewport override %dx%d at (%d,%d)", w, h, left, top);
+				NativeResized();
+			}
 		}
 		return;
 	}
 	if (cmd == "viewport_clear") {
 		g_EmutribeUseCustomViewport = false;
+		Emutribe_ClearAndroidComposeViewportOverride();
+		SetOverrideScreenFrame(nullptr);
+		__android_log_print(
+			ANDROID_LOG_WARN,
+			"AGENT_DBG_PSP",
+			"{\"hypothesisId\":\"H11\",\"location\":\"app-android.HandleEmutribeUiCommand\",\"message\":\"native_viewport_clear\",\"data\":{\"pixelWidth\":%d,\"pixelHeight\":%d,\"displayRotation\":%d,\"deviceOrientation\":%d}}",
+			g_display.pixel_xres,
+			g_display.pixel_yres,
+			(int)g_display.rotation,
+			(int)g_display.GetDeviceOrientation());
 		NativeResized();
 		return;
 	}
@@ -1554,10 +1637,12 @@ static void HandleEmutribeUiCommand(const std::string &cmd) {
 		INFO_LOG(Log::System, "Emutribe: PSP standalone cheat reload requested");
 	} else if (cmd == "save_current_slot") {
 		if (!Achievements::WarnUserIfHardcoreModeActive(true) && !NetworkWarnUserIfOnlineAndCantSavestate()) {
+			EmutribeSetStateTransferCommand("emutribe_save");
 			SaveState::SaveSlot(SaveState::GetGamePrefix(g_paramSFO), SaveState::GetCurrentSlot(), &EmutribeAfterSaveStateCallback);
 		}
 	} else if (cmd == "load_current_slot") {
 		if (!Achievements::WarnUserIfHardcoreModeActive(false) && !NetworkWarnUserIfOnlineAndCantSavestate()) {
+			EmutribeSetStateTransferCommand("emutribe_load");
 			SaveState::LoadSlot(SaveState::GetGamePrefix(g_paramSFO), SaveState::GetCurrentSlot(), &EmutribeAfterSaveStateCallback);
 		}
 	} else if (cmd == "prev_slot") {
@@ -1574,6 +1659,7 @@ static void HandleEmutribeUiCommand(const std::string &cmd) {
 		int slot = atoi(cmd.c_str() + strlen("save_slot:"));
 		if (slot >= 0 && slot < g_Config.iSaveStateSlotCount) {
 			if (!Achievements::WarnUserIfHardcoreModeActive(true) && !NetworkWarnUserIfOnlineAndCantSavestate()) {
+				EmutribeSetStateTransferCommand("emutribe_save");
 				SaveState::SaveSlot(SaveState::GetGamePrefix(g_paramSFO), slot, &EmutribeAfterSaveStateCallback);
 				SaveState::Process();
 			}
@@ -1582,6 +1668,7 @@ static void HandleEmutribeUiCommand(const std::string &cmd) {
 		int slot = atoi(cmd.c_str() + strlen("load_slot:"));
 		if (slot >= 0 && slot < g_Config.iSaveStateSlotCount) {
 			if (!Achievements::WarnUserIfHardcoreModeActive(false) && !NetworkWarnUserIfOnlineAndCantSavestate()) {
+				EmutribeSetStateTransferCommand("emutribe_load");
 				SaveState::LoadSlot(SaveState::GetGamePrefix(g_paramSFO), slot, &EmutribeAfterSaveStateCallback);
 				SaveState::Process();
 			}
@@ -1590,6 +1677,7 @@ static void HandleEmutribeUiCommand(const std::string &cmd) {
 		std::string path = cmd.substr(strlen("load_file:"));
 		if (!path.empty()) {
 			if (!Achievements::WarnUserIfHardcoreModeActive(false) && !NetworkWarnUserIfOnlineAndCantSavestate()) {
+				EmutribeSetStateTransferCommand("emutribe_load");
 				SaveState::Load(Path(path), -1, &EmutribeAfterSaveStateCallback);
 				SaveState::Process();
 			}
@@ -1598,6 +1686,7 @@ static void HandleEmutribeUiCommand(const std::string &cmd) {
 		std::string path = cmd.substr(strlen("save_file:"));
 		if (!path.empty()) {
 			if (!Achievements::WarnUserIfHardcoreModeActive(true) && !NetworkWarnUserIfOnlineAndCantSavestate()) {
+				EmutribeSetStateTransferCommand("emutribe_save");
 				SaveState::Save(Path(path), -1, &EmutribeAfterSaveStateCallback);
 				SaveState::Process();
 			}
@@ -1669,9 +1758,15 @@ extern "C" void JNICALL Java_org_ppsspp_ppsspp_NativeApp_sendMessageFromJava(JNI
 		g_Config.iAutoLoadSaveState = 0;
 		// Android upstream usa landscape bloqueado por defeito; em modo Emutribe o utilizador deve poder rodar livremente.
 		g_Config.iScreenRotation = ROTATION_AUTO;
+		g_Config.displayLayoutLandscape.iInternalScreenRotation = ROTATION_LOCKED_HORIZONTAL;
+		g_Config.displayLayoutPortrait.iInternalScreenRotation = ROTATION_LOCKED_HORIZONTAL;
+		g_Config.displayLayoutLandscape.bRotateControlsWithScreen = false;
+		g_Config.displayLayoutPortrait.bRotateControlsWithScreen = false;
 		g_Config.displayLayoutLandscape.bIgnoreScreenInsets = false;
 		g_Config.displayLayoutPortrait.bIgnoreScreenInsets = false;
 		g_EmutribeUseCustomViewport = false;
+		Emutribe_ClearAndroidComposeViewportOverride();
+		SetOverrideScreenFrame(nullptr);
 		INFO_LOG(Log::System, "Emutribe: emutribeEmbedded enabled, rotation set to AUTO");
 		PostLoadConfig();
 	} else if (msg == "emutribeUi") {
@@ -1775,6 +1870,21 @@ extern "C" void JNICALL Java_org_ppsspp_ppsspp_NativeApp_setDisplayParameters(JN
 	display_yres = yres;
 	display_dpi = dpi;
 	g_display.display_hz = refreshRate;
+
+	if (Emutribe_IsAndroidComposeEmbeddedShell()) {
+		__android_log_print(
+			ANDROID_LOG_WARN,
+			"AGENT_DBG_PSP",
+			"{\"hypothesisId\":\"H11\",\"location\":\"NativeApp.setDisplayParameters\",\"message\":\"native_display_parameters\",\"data\":{\"xres\":%d,\"yres\":%d,\"dpi\":%d,\"refresh\":%.3f,\"pixelWidth\":%d,\"pixelHeight\":%d,\"displayRotation\":%d,\"deviceOrientation\":%d}}",
+			xres,
+			yres,
+			dpi,
+			(double)refreshRate,
+			g_display.pixel_xres,
+			g_display.pixel_yres,
+			(int)g_display.rotation,
+			(int)g_display.GetDeviceOrientation());
+	}
 }
 
 extern "C" void JNICALL Java_org_ppsspp_ppsspp_NativeApp_computeDesiredBackbufferDimensions(JNIEnv *, jclass) {

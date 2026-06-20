@@ -60,6 +60,10 @@
 
 #include "android/jni/app-android.h"
 
+#ifdef ANDROID
+#include <android/log.h>
+#endif
+
 #include "Common/System/Display.h"
 #include "Common/System/Request.h"
 #include "Common/System/System.h"
@@ -76,6 +80,7 @@
 #include "Common/File/VFS/ZipFileReader.h"
 #include "Common/File/VFS/DirectoryReader.h"
 #include "Common/CPUDetect.h"
+#include "Common/Emutribe/EmutribeEmbeddedAndroid.h"
 #include "Common/File/FileUtil.h"
 #include "Common/TimeUtil.h"
 #include "Common/StringUtils.h"
@@ -1021,6 +1026,10 @@ void NativeFrame(GraphicsContext *graphicsContext) {
 	ProcessWheelRelease(NKCODE_EXT_MOUSEWHEEL_DOWN, startTime, false);
 
 	SetOverrideScreenFrame(nullptr);
+	Bounds emutribeViewportBounds;
+	if (Emutribe_GetAndroidComposeViewportOverride(&emutribeViewportBounds)) {
+		SetOverrideScreenFrame(&emutribeViewportBounds);
+	}
 
 	// it's ok to call this redundantly with DoFrame from EmuScreen
 	Achievements::Idle();
@@ -1149,6 +1158,21 @@ void NativeFrame(GraphicsContext *graphicsContext) {
 		PSP_CoreParameter().pixelWidth = g_display.pixel_xres;
 		PSP_CoreParameter().pixelHeight = g_display.pixel_yres;
 		System_PostUIMessage(UIMessage::GPU_DISPLAY_RESIZED);
+#endif
+#ifdef ANDROID
+		if (Emutribe_IsAndroidComposeEmbeddedShell()) {
+			PSP_CoreParameter().pixelWidth = g_display.pixel_xres;
+			PSP_CoreParameter().pixelHeight = g_display.pixel_yres;
+			System_PostUIMessage(UIMessage::GPU_DISPLAY_RESIZED);
+			__android_log_print(
+				ANDROID_LOG_WARN,
+				"AGENT_DBG_PSP",
+				"{\"hypothesisId\":\"H14\",\"location\":\"NativeApp.NativeFrame\",\"message\":\"embedded_gpu_display_resized\",\"data\":{\"pixelWidth\":%d,\"pixelHeight\":%d,\"displayRotation\":%d,\"deviceOrientation\":%d}}",
+				PSP_CoreParameter().pixelWidth,
+				PSP_CoreParameter().pixelHeight,
+				(int)g_display.rotation,
+				(int)g_display.GetDeviceOrientation());
+		}
 #endif
 	} else {
 		// INFO_LOG(Log::G3D, "Polling graphics context");
