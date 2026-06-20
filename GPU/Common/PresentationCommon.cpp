@@ -37,6 +37,11 @@
 #include "GPU/Common/PresentationCommon.h"
 #include "GPU/GPUState.h"
 #include "Common/GPU/ShaderTranslation.h"
+#include "Common/Emutribe/EmutribeEmbeddedAndroid.h"
+
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
 
 struct Vertex {
 	float x, y, z;
@@ -70,6 +75,50 @@ FRect GetScreenFrame(bool ignoreScreenInsets, float pixelWidth, float pixelHeigh
 		rc.y = g_screenBounds.y;
 		rc.w = g_screenBounds.w;
 		rc.h = g_screenBounds.h;
+#ifdef __ANDROID__
+		if (Emutribe_IsAndroidComposeEmbeddedShell()) {
+			static int lastPixelWidth = -1;
+			static int lastPixelHeight = -1;
+			static int lastFrameX = -1;
+			static int lastFrameY = -1;
+			static int lastFrameW = -1;
+			static int lastFrameH = -1;
+			static int lastDisplayRotation = -1;
+			const int frameX = (int)lroundf(rc.x);
+			const int frameY = (int)lroundf(rc.y);
+			const int frameW = (int)lroundf(rc.w);
+			const int frameH = (int)lroundf(rc.h);
+			const int presentationWidth = (int)lroundf(pixelWidth);
+			const int presentationHeight = (int)lroundf(pixelHeight);
+			const int displayRotation = (int)g_display.rotation;
+			if (lastPixelWidth != presentationWidth ||
+					lastPixelHeight != presentationHeight ||
+					lastFrameX != frameX ||
+					lastFrameY != frameY ||
+					lastFrameW != frameW ||
+					lastFrameH != frameH ||
+					lastDisplayRotation != displayRotation) {
+				lastPixelWidth = presentationWidth;
+				lastPixelHeight = presentationHeight;
+				lastFrameX = frameX;
+				lastFrameY = frameY;
+				lastFrameW = frameW;
+				lastFrameH = frameH;
+				lastDisplayRotation = displayRotation;
+				__android_log_print(
+					ANDROID_LOG_WARN,
+					"AGENT_DBG_PSP",
+					"{\"hypothesisId\":\"H13\",\"location\":\"PresentationCommon.GetScreenFrame\",\"message\":\"native_override_frame\",\"data\":{\"presentationWidth\":%d,\"presentationHeight\":%d,\"displayRotation\":%d,\"frameX\":%.1f,\"frameY\":%.1f,\"frameW\":%.1f,\"frameH\":%.1f}}",
+					presentationWidth,
+					presentationHeight,
+					displayRotation,
+					rc.x,
+					rc.y,
+					rc.w,
+					rc.h);
+			}
+		}
+#endif
 	} else if (applyInset) {
 		// Remove the DPI scale to get back to pixels.
 		float left = System_GetPropertyFloat(SYSPROP_DISPLAY_SAFE_INSET_LEFT) / g_display.dpi_scale_x;
@@ -179,6 +228,99 @@ void CalculateDisplayOutputRect(const DisplayLayoutConfig &config, FRect *rc, fl
 		rc->w = floorf(outW);
 		rc->h = floorf(outH);
 	}
+
+#ifdef __ANDROID__
+	if (Emutribe_IsAndroidComposeEmbeddedShell()) {
+		static int lastPixelWidth = -1;
+		static int lastPixelHeight = -1;
+		static int lastFrameX = -1;
+		static int lastFrameY = -1;
+		static int lastFrameW = -1;
+		static int lastFrameH = -1;
+		static int lastRcX = -1;
+		static int lastRcY = -1;
+		static int lastRcW = -1;
+		static int lastRcH = -1;
+		static int lastDisplayRotation = -1;
+		static int lastRotation = -1;
+		static int lastInternalRotation = -1;
+		static int lastDeviceOrientation = -1;
+		static int lastDisplayQuarterTurn = -1;
+
+		const int frameX = (int)lroundf(frame.x);
+		const int frameY = (int)lroundf(frame.y);
+		const int frameW = (int)lroundf(frame.w);
+		const int frameH = (int)lroundf(frame.h);
+		const int rcX = (int)lroundf(rc->x);
+		const int rcY = (int)lroundf(rc->y);
+		const int rcW = (int)lroundf(rc->w);
+		const int rcH = (int)lroundf(rc->h);
+		const int displayRotation = (int)g_display.rotation;
+		const int deviceOrientation = (int)g_display.GetDeviceOrientation();
+		const int displayQuarterTurnInt = 0;
+
+		if (lastPixelWidth != g_display.pixel_xres ||
+				lastPixelHeight != g_display.pixel_yres ||
+				lastFrameX != frameX ||
+				lastFrameY != frameY ||
+				lastFrameW != frameW ||
+				lastFrameH != frameH ||
+				lastRcX != rcX ||
+				lastRcY != rcY ||
+				lastRcW != rcW ||
+				lastRcH != rcH ||
+				lastDisplayRotation != displayRotation ||
+				lastRotation != rotation ||
+				lastInternalRotation != config.iInternalScreenRotation ||
+				lastDeviceOrientation != deviceOrientation ||
+				lastDisplayQuarterTurn != displayQuarterTurnInt) {
+			lastPixelWidth = g_display.pixel_xres;
+			lastPixelHeight = g_display.pixel_yres;
+			lastFrameX = frameX;
+			lastFrameY = frameY;
+			lastFrameW = frameW;
+			lastFrameH = frameH;
+			lastRcX = rcX;
+			lastRcY = rcY;
+			lastRcW = rcW;
+			lastRcH = rcH;
+			lastDisplayRotation = displayRotation;
+			lastRotation = rotation;
+			lastInternalRotation = config.iInternalScreenRotation;
+			lastDeviceOrientation = deviceOrientation;
+			lastDisplayQuarterTurn = displayQuarterTurnInt;
+
+			__android_log_print(
+				ANDROID_LOG_WARN,
+				"AGENT_DBG_PSP",
+				"{\"hypothesisId\":\"H11\",\"location\":\"PresentationCommon.CalculateDisplayOutputRect\",\"message\":\"native_output_rect\",\"data\":{\"displayWidth\":%d,\"displayHeight\":%d,\"displayRotation\":%d,\"deviceOrientation\":%d,\"rotation\":%d,\"internalRotation\":%d,\"override\":%d,\"displayQuarterTurn\":%d,\"stretch\":%d,\"integerScale\":%d,\"scale\":%.3f,\"offsetX\":%.3f,\"offsetY\":%.3f,\"frameX\":%.1f,\"frameY\":%.1f,\"frameW\":%.1f,\"frameH\":%.1f,\"origRatio\":%.4f,\"frameRatio\":%.4f,\"rotated\":%d,\"rcX\":%.1f,\"rcY\":%.1f,\"rcW\":%.1f,\"rcH\":%.1f}}",
+				g_display.pixel_xres,
+				g_display.pixel_yres,
+				displayRotation,
+				deviceOrientation,
+				rotation,
+				config.iInternalScreenRotation,
+				(int)g_overrideScreenBounds,
+				displayQuarterTurnInt,
+				(int)stretch,
+				(int)config.bDisplayIntegerScale,
+				scale,
+				offsetX,
+				offsetY,
+				frame.x,
+				frame.y,
+				frame.w,
+				frame.h,
+				origRatio,
+				frameRatio,
+				(int)rotated,
+				rc->x,
+				rc->y,
+				rc->w,
+				rc->h);
+		}
+	}
+#endif
 }
 
 PresentationCommon::PresentationCommon(Draw::DrawContext *draw) : draw_(draw) {

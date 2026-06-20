@@ -726,9 +726,11 @@ public class PpssppActivity extends AppCompatActivity implements SensorEventList
 		// whether to start at 1x or 2x.
 		sizeManager.updateDisplayMeasurements();
 
+		boolean nativeInitializedThisOnCreate = false;
 		if (!initialized) {
 			Initialize();
 			initialized = true;
+			nativeInitializedThisOnCreate = true;
 		}
 
 		if (mPowerSaveModeReceiver == null) {
@@ -788,7 +790,8 @@ public class PpssppActivity extends AppCompatActivity implements SensorEventList
 			// render loop thread will be started once we get a surface.
 		}
 
-		if (shortcutParam != null && !shortcutParam.isEmpty()) {
+		// Secondary activity recreation: shortcut already consumed by NativeInit on first Initialize().
+		if (shortcutParam != null && !shortcutParam.isEmpty() && !nativeInitializedThisOnCreate) {
 			Log.i(TAG, "Got shortcutParam in onCreate on secondary run: " + shortcutParam);
 			// Make sure we only send it once.
 			NativeApp.sendMessageFromJava("shortcutParam", shortcutParam);
