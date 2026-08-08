@@ -75,8 +75,10 @@ struct JNIEnv {};
 #include "Common/System/Request.h"
 #include "Common/Thread/ThreadUtil.h"
 #include "Common/File/Path.h"
+#include "Common/File/FileUtil.h"
 #include "Common/File/DirListing.h"
 #include "Common/File/VFS/VFS.h"
+#include "Common/Serialize/Serializer.h"
 #include "Common/File/VFS/DirectoryReader.h"
 #include "Common/File/VFS/ZipFileReader.h"
 #include "Common/File/AndroidStorage.h"
@@ -105,6 +107,7 @@ struct JNIEnv {};
 #include "Core/Core.h"
 #include "Core/SaveState.h"
 #include "Core/RetroAchievements.h"
+#include "Core/HLE/sceKernel.h"
 #include "Core/HLE/sceNet.h"
 #include "Core/HLE/sceUsbCam.h"
 #include "Core/HLE/sceUsbGps.h"
@@ -368,6 +371,9 @@ static void PushCommand(std::string_view cmd, std::string_view param) {
 
 // Android implementation of callbacks to the Java part of the app
 void System_Toast(std::string_view text) {
+	if (Emutribe_IsAndroidComposeEmbeddedShell()) {
+		return;
+	}
 	PushCommand("toast", text);
 }
 
@@ -1467,6 +1473,24 @@ static void EmutribeAfterSaveStateCallback(SaveState::Status status, std::string
 	}
 }
 
+static void EmutribeExitSaveStateCallback(SaveState::Status status, std::string_view message) {
+	if (status == SaveState::Status::SUCCESS) {
+		PushCommand("emutribe_save_complete", "");
+	} else {
+		PushCommand("emutribe_save_failed", message.empty() ? "" : std::string(message));
+	}
+	EmutribeAfterSaveStateCallback(status, message);
+}
+
+static void EmutribeLoadStateCallback(SaveState::Status status, std::string_view message) {
+	if (status == SaveState::Status::SUCCESS) {
+		PushCommand("emutribe_load_complete", "");
+	} else {
+		PushCommand("emutribe_load_failed", message.empty() ? "" : std::string(message));
+	}
+	EmutribeAfterSaveStateCallback(status, message);
+}
+
 // Emutribe Compose shell: menu commands mirroring iOS PSPStandaloneBridge capabilities (save/load slots, pause core, settings).
 static void HandleEmutribeUiCommand(const std::string &cmd) {
 	if (startsWith(cmd, "viewport:")) {
@@ -1570,13 +1594,91 @@ static void HandleEmutribeUiCommand(const std::string &cmd) {
 		if (slot >= 0 && slot < g_Config.iSaveStateSlotCount) {
 			if (!Achievements::WarnUserIfHardcoreModeActive(true) && !NetworkWarnUserIfOnlineAndCantSavestate()) {
 				SaveState::SaveSlot(SaveState::GetGamePrefix(g_paramSFO), slot, &EmutribeAfterSaveStateCallback);
+				SaveState::Process();
 			}
 		}
 	} else if (startsWith(cmd, "load_slot:")) {
 		int slot = atoi(cmd.c_str() + strlen("load_slot:"));
 		if (slot >= 0 && slot < g_Config.iSaveStateSlotCount) {
 			if (!Achievements::WarnUserIfHardcoreModeActive(false) && !NetworkWarnUserIfOnlineAndCantSavestate()) {
-				SaveState::LoadSlot(SaveState::GetGamePrefix(g_paramSFO), slot, &EmutribeAfterSaveStateCallback);
+				SaveState::LoadSlot(SaveState::GetGamePrefix(g_paramSFO), slot, &EmutribeLoadStateCallback);
+				SaveState::Process();
+			}
+		}
+	} else if (startsWith(cmd, "load_file:")) {
+		std::string path = cmd.substr(strlen("load_file:"));
+		if (!path.empty()) {
+			if (!Achievements::WarnUserIfHardcoreModeActive(false) && !NetworkWarnUserIfOnlineAndCantSavestate()) {
+				SaveState::Load(Path(path), -1, &EmutribeLoadStateCallback);
+				SaveState::Process();
+			}
+		}
+	} else if (startsWith(cmd, "save_file:")) {
+		std::string path = cmd.substr(strlen("save_file:"));
+		if (!path.empty()) {
+			if (!Achievements::WarnUserIfHardcoreModeActive(true) && !NetworkWarnUserIfOnlineAndCantSavestate()) {
+				SaveState::Save(Path(path), -1, &EmutribeExitSaveStateCallback);
+				SaveState::Process();
+			}
+		}
+	} else if (startsWith(cmd, "save_ram_file:")) {
+		// Cloud cross-save format (same as iOS SaveToRam / MeasureAndSavePtr — no .ppst header).
+		std::string path = cmd.substr(strlen("save_ram_file:"));
+		if (!path.empty()) {
+			if (!Achievements::WarnUserIfHardcoreModeActive(true) && !NetworkWarnUserIfOnlineAndCantSavestate()) {
+				if (!__KernelIsRunning()) {
+					EmutribeExitSaveStateCallback(SaveState::Status::FAILURE, "Kernel not running");
+				} else {
+					std::vector<u8> data;
+					CChunkFileReader::Error err = SaveState::SaveToRam(data);
+					if (err != CChunkFileReader::ERROR_NONE || data.empty()) {
+						ERROR_LOG(Log::System, "Emutribe: save_ram_file SaveToRam failed");
+						EmutribeExitSaveStateCallback(SaveState::Status::FAILURE, "SaveToRam failed");
+					} else {
+						File::IOFile f(Path(path), "wb");
+						if (!f || !f.WriteBytes(data.data(), data.size())) {
+							ERROR_LOG(Log::System, "Emutribe: save_ram_file write failed: %s", path.c_str());
+							EmutribeExitSaveStateCallback(SaveState::Status::FAILURE, "Write failed");
+						} else {
+							INFO_LOG(Log::System, "Emutribe: save_ram_file wrote %zu bytes to %s", data.size(), path.c_str());
+							EmutribeExitSaveStateCallback(SaveState::Status::SUCCESS, "Saved State");
+						}
+					}
+				}
+			}
+		}
+	} else if (startsWith(cmd, "load_ram_file:")) {
+		// Load iOS/cloud SaveToRam blob. Falls back to disk .ppst Load for legacy Android uploads.
+		std::string path = cmd.substr(strlen("load_ram_file:"));
+		if (!path.empty()) {
+			if (!Achievements::WarnUserIfHardcoreModeActive(false) && !NetworkWarnUserIfOnlineAndCantSavestate()) {
+				if (!__KernelIsRunning()) {
+					EmutribeLoadStateCallback(SaveState::Status::FAILURE, "Kernel not running");
+				} else {
+					File::IOFile f(Path(path), "rb");
+					size_t sz = f ? (size_t)f.GetSize() : 0;
+					std::vector<u8> data(sz);
+					bool readOk = f && sz > 0 && f.ReadBytes(data.data(), sz);
+					f.Close();
+					if (!readOk) {
+						ERROR_LOG(Log::System, "Emutribe: load_ram_file read failed: %s", path.c_str());
+						EmutribeLoadStateCallback(SaveState::Status::FAILURE, "Read failed");
+					} else {
+						std::string errorString;
+						CChunkFileReader::Error err = SaveState::LoadFromRam(data, &errorString);
+						if (err == CChunkFileReader::ERROR_NONE) {
+							Core_ResetException();
+							INFO_LOG(Log::System, "Emutribe: load_ram_file LoadFromRam OK (%zu bytes)", data.size());
+							EmutribeLoadStateCallback(SaveState::Status::SUCCESS, "Loaded State");
+						} else {
+							WARN_LOG(Log::System,
+								"Emutribe: load_ram_file LoadFromRam failed (%s) — trying disk .ppst Load",
+								errorString.c_str());
+							SaveState::Load(Path(path), -1, &EmutribeLoadStateCallback);
+							SaveState::Process();
+						}
+					}
+				}
 			}
 		}
 	} else if (startsWith(cmd, "internal_resolution:")) {
@@ -1585,6 +1687,24 @@ static void HandleEmutribeUiCommand(const std::string &cmd) {
 			g_Config.iInternalResolution = mult;
 			System_PostUIMessage(UIMessage::GPU_RENDER_RESIZED);
 			System_PostUIMessage(UIMessage::GPU_CONFIG_CHANGED);
+		}
+	} else if (cmd == "mute:1" || cmd == "mute:0") {
+		// Local mute for Emutribe pause menu — session override of iGameVolume (not pause/audioShutdown).
+		static int s_emutribeSavedGameVolume = -1;
+		const bool mute = (cmd == "mute:1");
+		if (mute) {
+			if (g_Config.iGameVolume > 0) {
+				s_emutribeSavedGameVolume = g_Config.iGameVolume;
+			} else if (s_emutribeSavedGameVolume < 0) {
+				s_emutribeSavedGameVolume = VOLUMEHI_FULL;
+			}
+			g_Config.iGameVolume = 0;
+			INFO_LOG(Log::System, "Emutribe: game audio muted (savedVolume=%d)", s_emutribeSavedGameVolume);
+		} else {
+			const int restore = s_emutribeSavedGameVolume > 0 ? s_emutribeSavedGameVolume : VOLUMEHI_FULL;
+			g_Config.iGameVolume = restore;
+			s_emutribeSavedGameVolume = -1;
+			INFO_LOG(Log::System, "Emutribe: game audio unmuted (volume=%d)", restore);
 		}
 	}
 }
@@ -1648,6 +1768,7 @@ extern "C" void JNICALL Java_org_ppsspp_ppsspp_NativeApp_sendMessageFromJava(JNI
 		g_Config.iScreenRotation = ROTATION_AUTO;
 		g_Config.displayLayoutLandscape.bIgnoreScreenInsets = false;
 		g_Config.displayLayoutPortrait.bIgnoreScreenInsets = false;
+		g_Config.iNotificationPos = (int)ScreenEdgePosition::VALUE_COUNT;
 		g_EmutribeUseCustomViewport = false;
 		INFO_LOG(Log::System, "Emutribe: emutribeEmbedded enabled, rotation set to AUTO");
 		PostLoadConfig();

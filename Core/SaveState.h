@@ -88,6 +88,8 @@ namespace SaveState {
 
 	CChunkFileReader::Error SaveToRam(std::vector<u8> &state);
 	CChunkFileReader::Error LoadFromRam(std::vector<u8> &state, std::string *errorString);
+	/** Synchronous disk `.ppst` load (header + compress) — for cross-device cloud fallback. */
+	CChunkFileReader::Error LoadFromDiskSync(const Path &filename, std::string *errorString);
 
 	// For testing / automated tests.  Runs a save state verification pass (async.)
 	// Warning: callback will be called on a different thread.

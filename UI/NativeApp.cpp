@@ -444,6 +444,21 @@ void NativeInit(int argc, const char *argv[], const char *savegame_dir, const ch
 		INFO_LOG(Log::System, "No memstick directory file found (tried to open '%s')", memstickDirFile.c_str());
 	}
 
+	Path pspAssetsDirFile = g_Config.internalDataDirectory / "psp_assets_dir.txt";
+	if (File::Exists(pspAssetsDirFile)) {
+		std::string pspAssetsDirStr;
+		if (File::ReadTextFileToString(pspAssetsDirFile, &pspAssetsDirStr)) {
+			Path pspAssetsPath(pspAssetsDirStr);
+			if (!pspAssetsPath.empty() && File::Exists(pspAssetsPath)) {
+				g_Config.flash0Directory = pspAssetsPath / "flash0";
+				INFO_LOG(Log::System, "PSP assets from psp_assets_dir.txt: '%s' (flash0: '%s')",
+					pspAssetsPath.c_str(), g_Config.flash0Directory.c_str());
+			} else {
+				ERROR_LOG(Log::System, "psp_assets_dir.txt path invalid or missing: '%s'", pspAssetsDirStr.c_str());
+			}
+		}
+	}
+
 	// Attempt to create directories after reading the path.
 	if (!System_GetPropertyBool(SYSPROP_ANDROID_SCOPED_STORAGE)) {
 		CreateSysDirectories();

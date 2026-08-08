@@ -124,6 +124,21 @@ int g_screenshotFailures;
 		return CChunkFileReader::MeasureAndSavePtr(state, &data);
 	}
 
+	CChunkFileReader::Error LoadFromDiskSync(const Path &filename, std::string *errorString) {
+		SaveStart state;
+		std::string gitVersion;
+		std::string errLocal;
+		std::string *errPtr = errorString ? errorString : &errLocal;
+		CChunkFileReader::Error err = CChunkFileReader::Load(filename, &gitVersion, state, errPtr);
+		if (err != CChunkFileReader::ERROR_NONE) {
+			return err;
+		}
+		Core_ResetException();
+		saveStateInitialGitVersion = gitVersion;
+		hasLoadedState = true;
+		return CChunkFileReader::ERROR_NONE;
+	}
+
 	CChunkFileReader::Error LoadFromRam(std::vector<u8> &data, std::string *errorString) {
 		SaveStart state;
 		CChunkFileReader::Error err = CChunkFileReader::LoadPtr(&data[0], state, errorString);

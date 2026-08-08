@@ -7,6 +7,10 @@
 #include "Common/Log.h"
 #include "Common/Math/math_util.h"
 
+#if PPSSPP_PLATFORM(ANDROID)
+#include "Common/Emutribe/EmutribeEmbeddedAndroid.h"
+#endif
+
 OnScreenDisplay g_OSD;
 
 // Effectively forever.
@@ -53,6 +57,12 @@ void OnScreenDisplay::ClickEntry(size_t index, double now) {
 }
 
 void OnScreenDisplay::Show(OSDType type, std::string_view text, std::string_view text2, std::string_view icon, float duration_s, const char *id) {
+#if PPSSPP_PLATFORM(ANDROID)
+	// Emutribe Compose shell uses its own toasts; suppress PPSSPP green OSD overlays.
+	if (Emutribe_IsAndroidComposeEmbeddedShell()) {
+		return;
+	}
+#endif
 	if (text.empty() && type != OSDType::STATUS_ICON) {
 		// The user hacked the translation files to get rid of the message. Let's reward the dedication
 		// by skipping it entirely.

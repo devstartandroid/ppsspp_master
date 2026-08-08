@@ -882,7 +882,15 @@ VKRGraphicsPipeline *VulkanRenderManager::CreateGraphicsPipeline(VKRGraphicsPipe
 		};
 		VKRRenderPass *compatibleRenderPass = queueRunner_.GetRenderPass(key);
 		std::unique_lock<std::mutex> lock(compileQueueMutex_);
-		_dbg_assert_(runCompileThread_);
+		// Cache load can race with StopThreads (surface/DeviceLost/early pause). In debug
+		// builds _dbg_assert_ would abort the process; skip queueing instead and let
+		// pipelines compile on demand once the compile thread is running again.
+		if (!runCompileThread_) {
+			ERROR_LOG(Log::G3D,
+				"CreateGraphicsPipeline(cacheLoad): compile thread not running — skipping pipeline queue (tag=%s)",
+				tag ? tag : "(null)");
+			return pipeline;
+		}
 		bool needsCompile = false;
 		for (size_t i = 0; i < (size_t)RenderPassType::TYPE_COUNT; i++) {
 			if (!(variantBitmask & (1 << i)))
